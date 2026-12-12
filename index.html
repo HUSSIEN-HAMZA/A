@@ -619,6 +619,8 @@ function settlePeriod(){
     n:keys.length
   });
   e.periodStart=dayKey(new Date());
+  e.remainingBalance=0;
+  touchEmployee(e);
   persist();renderDetail(e.id);toast('تم إغلاق الفترة وبدء فترة جديدة');
 }
 function downloadFile(filename,content,type){
