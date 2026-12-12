@@ -319,7 +319,7 @@ function renderHome(filterText='',focusSearch=true){
     '<button class="menu-toggle" data-action="toggle-admin-menu" aria-label="القائمة"><span class="hamburger"><i></i><i></i><i></i></span></button>'+
     (adminMenuOpen?'<div class="admin-menu">'+
       '<button data-action="backup">نسخة احتياطية</button>'+
-      '<button data-action="restore">استرجاع نسخة احتياطية</button>'+
+      '<button data-action="restore">استيراد / دمج بيانات</button>'+
       '<button data-action="pdf-choose">تقرير PDF</button>'+
       '<button class="danger" data-action="clear-all">مسح كل البيانات</button>'+
     '</div>':'')+
@@ -591,23 +591,69 @@ function backup(){
   toast('تم تنزيل النسخة الاحتياطية');
 }
 function restoreBackup(){
-  showModal('استرجاع نسخة احتياطية',
-    '<p class="sub">الاسترجاع سيستبدل البيانات الحالية. صدّر نسخة من بياناتك الحالية أولًا إذا كنت تحتاجها.</p>'+
-    '<label class="field"><span>اختار ملف JSON</span><input id="backup-file" type="file" accept=".json,application/json"></label>',
-    'استرجاع',()=>{
+  showModal('استيراد ودمج البيانات',
+    '<p class="sub">سيتم إضافة الموظفين والسجلات غير الموجودة فقط. بياناتك الحالية لن تُستبدل.</p>'+
+    '<label class="field"><span>استيراد ملف JSON</span><input id="backup-file" type="file" accept=".json,application/json"></label>'+
+    '<label class="field"><span>أو الصق بيانات JSON هنا</span><textarea id="backup-text" rows="7" dir="ltr" placeholder="{ &quot;emps&quot;: [...] }"></textarea></label>',
+    'استيراد ودمج',()=>{
       const file=document.getElementById('backup-file').files[0];
-      if(!file){toast('اختار ملف النسخة الاحتياطية');return;}
-      const reader=new FileReader();
-      reader.onload=()=>{
-        try{
-          const parsed=JSON.parse(reader.result);
-          const data=normalizeData(parsed.data || parsed);
-          if(!confirm('سيتم استبدال البيانات الحالية بالنسخة المختارة. متابعة؟'))return;
-          db=data;persist();modalRoot.innerHTML='';renderHome();toast('تم استرجاع النسخة');
-        }catch(e){toast(e.message||'الملف غير صالح');}
-      };
-      reader.readAsText(file);
+      const pasted=document.getElementById('backup-text').value.trim();
+      if(file){
+        const reader=new FileReader();
+        reader.onload=()=>importDataText(String(reader.result||''));
+        reader.onerror=()=>toast('تعذرت قراءة الملف');
+        reader.readAsText(file);
+      }else if(pasted){
+        importDataText(pasted);
+      }else{
+        toast('اختار ملفًا أو الصق بيانات JSON');
+      }
     });
+}
+function mergeImportedData(imported){
+  const incoming=normalizeData(imported);
+  let addedEmployees=0,addedDays=0,skippedDays=0;
+  incoming.emps.forEach(source=>{
+    let target=db.emps.find(e=>e.name.trim()===source.name.trim());
+    if(!target){
+      target={...source,id:db.next++,days:{},hist:[]};
+      db.emps.push(target);
+      addedEmployees++;
+    }
+    ensureDays(target);
+    Object.keys(source.days).forEach(key=>{
+      if(!target.days[key]){
+        target.days[key]=JSON.parse(JSON.stringify(source.days[key]));
+        addedDays++;
+      }else{
+        skippedDays++;
+      }
+    });
+    const incomingStart=source.periodStart || Object.keys(source.days).map(k=>k.slice(0,10)).sort()[0];
+    if(incomingStart && (!target.periodStart || incomingStart<target.periodStart)){
+      target.periodStart=incomingStart;
+    }
+    target.hist=Array.isArray(target.hist)?target.hist:[];
+    (source.hist||[]).forEach(period=>{
+      const duplicate=target.hist.some(old=>String(old.at)===String(period.at) && String(old.start||'')===String(period.start||''));
+      if(!duplicate)target.hist.push(period);
+    });
+  });
+  return {addedEmployees,addedDays,skippedDays};
+}
+function importDataText(text){
+  try{
+    const parsed=JSON.parse(text);
+    const data=parsed.data || parsed;
+    if(!data || !Array.isArray(data.emps))throw new Error('البيانات لا تحتوي على قائمة الموظفين');
+    const result=mergeImportedData(data);
+    persist();
+    modalRoot.innerHTML='';
+    renderHome();
+    toast('تم الدمج: '+result.addedEmployees+' موظف و'+result.addedDays+' سجل جديد');
+  }catch(e){
+    toast(e.message || 'ملف JSON غير صالح');
+  }
 }
 function reportRows(e){
   const keys=activeEntries(e).sort();
