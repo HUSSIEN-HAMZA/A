@@ -10,16 +10,16 @@
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{
-  --bg:#F4F7F5;--card:#FFFFFF;--ink:#172521;--mute:#73827D;
-  --line:#E7ECE9;--acc:#16866F;--onacc:#FFFFFF;--accbg:#E5F3EF;
-  --adv:#A8681F;--advbg:#FFF1D9;--ok:#16866F;--danger:#C84B4B;
-  --dangerbg:#FBECEC;--sh:0 8px 24px rgba(31,61,51,.07)
+  --bg:#F5F7F9;--card:#FFFFFF;--ink:#243548;--mute:#697886;
+  --line:#E5E9ED;--acc:#2F6F62;--onacc:#FFFFFF;--accbg:#EDF5F2;
+  --adv:#9A6500;--advbg:#FFF7E6;--ok:#28755F;--danger:#B54747;
+  --dangerbg:#FCEEEE;--sh:0 8px 24px rgba(36,53,72,.055)
 }
 @media(prefers-color-scheme:dark){
-  :root{--bg:#101816;--card:#192420;--ink:#EDF5F1;--mute:#9CAAA5;
-    --line:#293630;--acc:#67C7AF;--onacc:#102019;--accbg:#203A33;
-    --adv:#F1BA70;--advbg:#3C321F;--ok:#67C7AF;--danger:#FF8B8B;
-    --dangerbg:#402727;--sh:none}
+  :root{--bg:#F5F7F9;--card:#FFFFFF;--ink:#243548;--mute:#697886;
+    --line:#E5E9ED;--acc:#2F6F62;--onacc:#FFFFFF;--accbg:#EDF5F2;
+    --adv:#9A6500;--advbg:#FFF7E6;--ok:#28755F;--danger:#B54747;
+    --dangerbg:#FCEEEE;--sh:0 8px 24px rgba(36,53,72,.055)}
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:env(safe-area-inset-top)}
@@ -106,12 +106,26 @@ textarea{resize:vertical}
 details.day summary{cursor:pointer;font-weight:700}
 .note{padding:12px 14px;border-radius:14px;background:var(--accbg);color:var(--ink);font-size:13px;margin-bottom:14px}
 hr{border:0;border-top:1px solid var(--line);margin:15px 0}
+.print-report{display:none}
+@media print{
+  body{background:#fff!important;color:#111!important;font-family:Arial,sans-serif}
+  body>*:not(.print-report){display:none!important}
+  .print-report{display:block!important;color:#111!important;direction:rtl;padding:15px}
+  .print-report h1{font-size:22px;margin:0 0 4px}
+  .print-report .report-date{color:#555;font-size:12px;margin-bottom:18px}
+  .print-report table{width:100%;border-collapse:collapse;margin:0 0 18px}
+  .print-report th,.print-report td{border:1px solid #bbb;padding:7px 6px;text-align:center;font-size:12px}
+  .print-report th{background:#edf3f1!important;-webkit-print-color-adjust:exact}
+  .print-report .employee-title{font-size:17px;margin:16px 0 8px}
+  .print-report .total{font-weight:bold;background:#f2f2f2}
+}
 @media(max-width:390px){.sum{gap:5px}.sum b{font-size:15px}.emp{gap:8px;padding:11px}}
 </style>
 </head>
 <body>
 <main id="app"><div class="empty">جاري فتح التطبيق…</div></main>
 <div id="modal-root"></div>
+<div id="print-report" class="print-report"></div>
 <script>
 'use strict';
 
@@ -310,7 +324,7 @@ function renderHome(filterText=''){
   });
   html += '<div class="section-title"><h2>الملفات والإدارة</h2></div>'+
     '<div class="bar"><button class="b ghost" data-action="backup">نسخة احتياطية</button>'+
-    '<button class="b ghost" data-action="csv-all">تصدير CSV</button></div>'+
+    '<button class="b ghost" data-action="pdf-all">تقرير PDF</button></div>'+
     '<div class="bar"><button class="b danger" data-action="clear-all">مسح كل البيانات</button></div>';
   app.innerHTML=html;
   const search=document.getElementById('search');
@@ -347,7 +361,7 @@ function renderDetail(id){
     '<button class="b ghost" data-action="add-day">إضافة يوم سابق</button>'+
     '<button class="b ghost" data-action="edit-employee">تعديل الموظف</button>'+
     '<button class="b primary" data-action="settle">تم القبض – إغلاق الفترة</button>'+
-    '<button class="b ghost primary" data-action="csv-one">تصدير CSV للموظف</button>'+
+    '<button class="b ghost primary" data-action="pdf-one">تقرير PDF للموظف</button>'+
     '</div>'+
     '<h2>أيام الفترة الحالية</h2>';
   const keys=activeEntries(e).sort().reverse();
@@ -564,25 +578,55 @@ function restoreBackup(){
       reader.readAsText(file);
     });
 }
-function csvCell(value){
-  let s=String(value==null?'':value);
-  if(/^[=+\-@]/.test(s)) s="'"+s;
-  return '"'+s.replace(/"/g,'""')+'"';
-}
-function exportCsv(employeeId){
-  const employees=employeeId?[getEmployee(employeeId)].filter(Boolean):db.emps;
-  const rows=[['الموظف','التاريخ','الحالة','الحضور','الانصراف','الساعات','السلفة','ملاحظة']];
-  employees.forEach(e=>{
-    activeEntries(e).sort().forEach(k=>{
-      const o=e.days[k],d=dateFromKey(k);
-      const status=o.status==='absent'?'غياب':o.status==='leave'?'إجازة':'دوام';
-      rows.push([e.name,d.getFullYear()+'/'+pad(d.getMonth()+1)+'/'+pad(d.getDate()),
-        status,timeText(o.in),timeText(o.out),hoursText(hoursOf(o)),o.adv||0,o.note||'']);
-    });
+function reportRows(e){
+  const keys=activeEntries(e).sort();
+  let totalHours=0,totalAdvances=0;
+  let rows='';
+  if(!keys.length){
+    rows='<tr><td colspan="6">لا توجد أيام مسجلة في الفترة الحالية</td></tr>';
+  }
+  keys.forEach(k=>{
+    const o=e.days[k],d=dateFromKey(k);
+    let status='دوام';
+    if(o.status==='absent') status='غياب';
+    else if(o.status==='leave') status='إجازة';
+    const amount=Number(o.adv)||0;
+    const worked=hoursOf(o);
+    totalHours+=worked;
+    totalAdvances+=amount;
+    rows+='<tr>'+
+      '<td>'+d.getDate()+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'</td>'+
+      '<td>'+status+'</td>'+
+      '<td>'+timeText(o.in)+'</td>'+
+      '<td>'+timeText(o.out)+'</td>'+
+      '<td>'+money(amount)+'</td>'+
+      '<td>'+hoursText(worked)+'</td>'+
+    '</tr>';
   });
-  const csv='\\uFEFF'+rows.map(row=>row.map(csvCell).join(',')).join('\\r\\n');
-  downloadFile('attendance-'+dayKey(new Date())+'.csv',csv,'text/csv;charset=utf-8');
-  toast('تم تنزيل ملف CSV');
+  rows+='<tr class="total"><td colspan="4">الإجمالي</td><td>'+money(totalAdvances)+'</td><td>'+hoursText(totalHours)+'</td></tr>';
+  return {rows,totalHours,totalAdvances};
+}
+function buildReport(employeeId){
+  const employees=employeeId?[getEmployee(employeeId)].filter(Boolean):db.emps;
+  const printed=new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  let html='<h1>تقرير الحضور والانصراف</h1><div class="report-date">تاريخ التقرير: '+esc(printed)+'</div>';
+  let preview='<h2 style="margin-top:0">معاينة التقرير</h2>';
+  if(!employees.length){
+    html+='<p>لا توجد بيانات موظفين.</p>';
+  }
+  employees.forEach(e=>{
+    const data=reportRows(e);
+    const table='<table><thead><tr><th>التاريخ</th><th>الحالة</th><th>الحضور</th><th>الانصراف</th><th>السلفة</th><th>الساعات</th></tr></thead><tbody>'+data.rows+'</tbody></table>';
+    html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+table;
+    preview+='<div class="day"><div class="dayhead"><span>'+esc(e.name)+'</span><span class="pill in">'+hoursText(data.totalHours)+'</span></div>'+
+      '<div class="sub">إجمالي السلف: '+money(data.totalAdvances)+'</div></div>'+
+      '<div style="overflow-x:auto">'+table+'</div>';
+  });
+  document.getElementById('print-report').innerHTML=html;
+  showModal('تقرير PDF',preview,'طباعة / حفظ PDF',()=>{
+    modalRoot.innerHTML='';
+    setTimeout(()=>window.print(),50);
+  });
 }
 function clearAll(){
   if(!confirm('مسح جميع الموظفين والسجلات نهائيًا من هذا المتصفح؟ صدّر نسخة احتياطية أولًا إن احتجت بياناتك.'))return;
@@ -598,8 +642,8 @@ app.addEventListener('click',event=>{
   if(action==='detail'){renderDetail(id);return;}
   if(action==='add-employee'){addEmployee();return;}
   if(action==='backup'){backup();return;}
-  if(action==='csv-all'){exportCsv(null);return;}
-  if(action==='csv-one'){exportCsv(currentEmployeeId);return;}
+  if(action==='pdf-all'){buildReport(null);return;}
+  if(action==='pdf-one'){buildReport(currentEmployeeId);return;}
   if(action==='clear-all'){clearAll();return;}
   if(action==='edit-employee'){editEmployee();return;}
   if(action==='delete-employee'){
