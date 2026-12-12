@@ -39,6 +39,20 @@ h2{font-size:17px;margin:24px 0 12px}
 .dashboard div{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 8px;text-align:center}
 .dashboard b{display:block;font-size:20px;color:var(--acc)}
 .dashboard span{font-size:11px;color:var(--mute)}
+.section-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px}
+.section-card{min-height:170px;border:1px solid var(--line);border-radius:22px;padding:18px;
+  background:var(--card);color:var(--ink);box-shadow:var(--sh);text-align:right;cursor:pointer}
+.section-card b{display:block;font-size:20px;margin:12px 0 5px}
+.section-card span{display:block;color:var(--mute);font-size:13px}
+.section-icon{width:48px;height:48px;border-radius:15px;background:var(--accbg);color:var(--acc);
+  display:grid;place-items:center;font-size:23px;font-weight:800}
+.prod-row{display:grid;grid-template-columns:minmax(110px,1.6fr) 1fr 1fr;gap:8px;
+  background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px;margin-bottom:9px}
+.prod-row input{width:100%;min-height:48px;border:1px solid var(--line);border-radius:11px;
+  background:var(--bg);color:var(--ink);padding:9px}
+.prod-row small{display:block;color:var(--mute);font-size:11px;margin-bottom:3px}
+.prod-card-total{color:var(--acc);font-weight:800}
+.prod-history{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:9px}
 .section-title{display:flex;align-items:center;justify-content:space-between;margin:8px 2px 10px}
 .section-title h2{margin:0}
 .section-title .sub{font-weight:700}
@@ -148,9 +162,11 @@ const STORE = 'records';
 const RECORD_KEY = 'app';
 const LEGACY_KEY = 'att_v1';
 
-let db = { emps: [], next: 1 };
+let db = { emps: [], next: 1, prodEmps: [], prodNext: 1 };
 let idb = null;
 let currentEmployeeId = null;
+let productionEmployeeId = null;
+let activeSection = 'landing';
 let adminMenuOpen = false;
 let bulkSelectMode = false;
 let selectedEmployeeIds = new Set();
@@ -260,6 +276,17 @@ function normalizeData(value){
       days: e.days && typeof e.days === 'object' ? e.days : {},
       hist: Array.isArray(e.hist) ? e.hist : []
     })),
+    prodEmps: Array.isArray(value.prodEmps)?value.prodEmps.map((e,i)=>({
+      id: Number(e.id)||i+1,
+      name: String(e.name||'موظف إنتاج').trim(),
+      remainingBalance: Math.max(0,Number(e.remainingBalance)||0),
+      items:Array.isArray(e.items)?e.items:[]
+    })):([]),
+    prodNext: Math.max(
+      Number(value.prodNext)||1,
+      ...((Array.isArray(value.prodEmps)?value.prodEmps:[]).map(e=>(Number(e.id)||0)+1)),
+      1
+    ),
     next: Math.max(Number(value.next)||1, ...value.emps.map(e=>(Number(e.id)||0)+1), 1)
   };
   return normalized;
@@ -282,14 +309,14 @@ async function initialize(){
         persist();
         toast('تم نقل بياناتك القديمة إلى التخزين المحلي الجديد');
       }else{
-        db = {emps:[],next:1};
+        db = {emps:[],next:1,prodEmps:[],prodNext:1};
         persist();
       }
     }
     try{
       if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
     }catch(e){}
-    renderHome();
+    renderLanding();
   }catch(e){
     app.innerHTML = '<div class="day"><h1>تعذر تشغيل التخزين</h1><p class="sub">'+
       esc(e.message || 'المتصفح لا يدعم IndexedDB')+
@@ -338,6 +365,24 @@ function lastEmployeeUpdate(e){
 }
 function touchEmployee(e){
   e.updatedAt=Date.now();
+}
+function renderLanding(){
+  activeSection='landing';
+  currentEmployeeId=null;
+  productionEmployeeId=null;
+  const d=new Date();
+  const dateLabel=d.toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long'});
+  app.innerHTML='<div class="home-head"><small>'+esc(dateLabel)+'</small><strong>نظام الإدارة</strong></div>'+
+    '<div class="section-grid">'+
+      '<button class="section-card" data-action="open-attendance">'+
+        '<div class="section-icon">↗</div><b>الحضور والانصراف</b>'+
+        '<span>'+db.emps.length+' موظف</span>'+
+      '</button>'+
+      '<button class="section-card" data-action="open-production">'+
+        '<div class="section-icon">◆</div><b>الإنتاج</b>'+
+        '<span>'+((db.prodEmps||[]).length)+' موظف</span>'+
+      '</button>'+
+    '</div>';
 }
 function renderHome(filterText='',focusSearch=true){
   currentEmployeeId=null;
@@ -407,6 +452,120 @@ function renderHome(filterText='',focusSearch=true){
     search.focus();
     search.setSelectionRange(search.value.length,search.value.length);
   }
+}
+function ensureProductionData(){
+  if(!Array.isArray(db.prodEmps))db.prodEmps=[];
+  if(!db.prodNext)db.prodNext=1;
+}
+function getProductionEmployee(id){
+  ensureProductionData();
+  return db.prodEmps.find(e=>Number(e.id)===Number(id));
+}
+function productionTotal(e){
+  return (e.items||[]).reduce((sum,item)=>sum+(Number(item.bundles)||0)*(Number(item.price)||0),0);
+}
+function renderProductionHome(filterText=''){
+  activeSection='production';
+  ensureProductionData();
+  const q=filterText.trim().toLowerCase();
+  const list=db.prodEmps.filter(e=>e.name.toLowerCase().includes(q));
+  let html='<div class="top"><button class="back" data-action="open-landing">‹ الرئيسية</button></div>'+
+    '<h1>الإنتاج</h1>'+
+    '<label class="field"><input class="search" id="production-search" placeholder="ابحث عن موظف إنتاج..." value="'+esc(filterText)+'"></label>'+
+    '<div class="section-title"><h2>الموظفين</h2><span class="sub">'+db.prodEmps.length+' موظف</span></div>'+
+    '<div class="bar"><button class="b" data-action="add-production-employee">+ إضافة موظف إنتاج</button>'+
+    '<button class="b ghost" data-action="production-pdf-all">تقرير PDF</button></div>';
+  if(!list.length)html+='<div class="empty">'+(db.prodEmps.length?'لا توجد نتائج':'لا يوجد موظفو إنتاج بعد')+'</div>';
+  list.forEach(e=>{
+    html+='<button class="emp" data-action="production-detail" data-id="'+e.id+'">'+
+      '<div class="av">'+esc((e.name.trim()[0]||'؟'))+'</div>'+
+      '<div class="grow"><div class="nm">'+esc(e.name)+'</div>'+
+      '<div class="sub">إجمالي الإنتاج: '+money(productionTotal(e))+'</div></div>'+
+      '<span class="pill in">'+(e.items||[]).length+' سجل</span></button>';
+  });
+  app.innerHTML=html;
+  const search=document.getElementById('production-search');
+  search.addEventListener('input',()=>renderProductionHome(search.value));
+  search.focus();
+  search.setSelectionRange(search.value.length,search.value.length);
+}
+function addProductionEmployee(){
+  showModal('إضافة موظف إنتاج',
+    '<label class="field"><span>اسم الموظف</span><input id="prod-name" maxlength="100"></label>'+
+    '<label class="field"><span>المبلغ المتبقي له (اختياري)</span><input id="prod-balance" type="number" min="0" step="0.01" value="0"></label>',
+    'إضافة',()=>{
+      const name=document.getElementById('prod-name').value.trim();
+      if(!name){toast('اكتب اسم الموظف');return;}
+      ensureProductionData();
+      db.prodEmps.push({id:db.prodNext++,name,remainingBalance:Math.max(0,Number(document.getElementById('prod-balance').value)||0),items:[]});
+      persist();
+      modalRoot.innerHTML='';
+      renderProductionHome();
+      toast('تمت إضافة موظف الإنتاج');
+    });
+}
+function productionRecordForm(e){
+  showModal('إضافة إنتاج',
+    '<label class="field"><span>التاريخ</span><input id="prod-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
+    '<label class="field"><span>الصنف</span><input id="prod-item" maxlength="100" placeholder="اسم الصنف"></label>'+
+    '<div class="row"><label class="field grow"><span>عدد الدستة</span><input id="prod-bundles" type="number" min="0" step="1" inputmode="numeric"></label>'+
+    '<label class="field grow"><span>السعر للدسته</span><input id="prod-price" type="number" min="0" step="0.01" inputmode="decimal"></label></div>',
+    'حفظ الإنتاج',()=>{
+      const date=document.getElementById('prod-date').value;
+      const item=document.getElementById('prod-item').value.trim();
+      const bundles=Number(document.getElementById('prod-bundles').value)||0;
+      const price=Number(document.getElementById('prod-price').value)||0;
+      if(!date || date>dayKey(new Date()) || !item || bundles<=0 || price<0){toast('أدخل التاريخ والصنف وعدد الدستات والسعر');return;}
+      e.items=e.items||[];
+      e.items.unshift({id:Date.now(),date,item,bundles,price,total:bundles*price});
+      persist();
+      modalRoot.innerHTML='';
+      renderProductionDetail(e.id);
+      toast('تم حفظ سجل الإنتاج');
+    });
+}
+function renderProductionDetail(id){
+  activeSection='production';
+  const e=getProductionEmployee(id);
+  if(!e){renderProductionHome();return;}
+  productionEmployeeId=e.id;
+  const total=productionTotal(e);
+  let html='<div class="top"><button class="back" data-action="open-production">‹ رجوع للإنتاج</button></div>'+
+    '<h1>'+esc(e.name)+'</h1>'+
+    '<div class="sum"><div><b>'+money(total)+'</b><span>إجمالي الإنتاج</span></div>'+
+    '<div><b>'+((e.items||[]).length)+'</b><span>عدد السجلات</span></div>'+
+    '<div><b>'+money(Number(e.remainingBalance)||0)+'</b><span>المبلغ المتبقي</span></div></div>'+
+    '<div class="bar"><button class="b" data-action="add-production-record">+ إضافة إنتاج</button>'+
+    '<button class="b ghost" data-action="production-pdf-one">تقرير PDF</button></div>';
+  if(!(e.items||[]).length)html+='<div class="empty">لا توجد سجلات إنتاج</div>';
+  (e.items||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(record=>{
+    const d=dateFromKey(record.date);
+    html+='<div class="prod-history"><div class="dayhead"><span>'+d.getDate()+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'</span>'+
+      '<span class="prod-card-total">'+money(record.total||((record.bundles||0)*(record.price||0)))+'</span></div>'+
+      '<div class="prod-row"><div><small>الصنف</small><b>'+esc(record.item)+'</b></div>'+
+      '<div><small>عدد الدستة</small><b>'+money(record.bundles)+'</b></div>'+
+      '<div><small>السعر للدسته</small><b>'+money(record.price)+'</b></div></div>'+
+      '<button class="b danger" data-action="delete-production-record" data-record-id="'+record.id+'" style="width:100%;min-height:42px">حذف السجل</button></div>';
+  });
+  html+='<hr><div class="bar"><button class="b ghost" data-action="edit-production-employee">تعديل الاسم / الرصيد</button>'+
+    '<button class="b danger" data-action="delete-production-employee">حذف الموظف</button></div>';
+  app.innerHTML=html;
+}
+function editProductionEmployee(){
+  const e=getProductionEmployee(productionEmployeeId);if(!e)return;
+  showModal('تعديل موظف الإنتاج',
+    '<label class="field"><span>اسم الموظف</span><input id="prod-name" value="'+esc(e.name)+'"></label>'+
+    '<label class="field"><span>المبلغ المتبقي له</span><input id="prod-balance" type="number" min="0" step="0.01" value="'+(Number(e.remainingBalance)||0)+'"></label>',
+    'حفظ',()=>{
+      const name=document.getElementById('prod-name').value.trim();
+      if(!name){toast('اكتب اسم الموظف');return;}
+      e.name=name;
+      e.remainingBalance=Math.max(0,Number(document.getElementById('prod-balance').value)||0);
+      persist();
+      modalRoot.innerHTML='';
+      renderProductionDetail(e.id);
+      toast('تم تعديل موظف الإنتاج');
+    });
 }
 function renderDetail(id){
   const e=getEmployee(id);
@@ -800,6 +959,37 @@ function remainingBalanceForm(){
       toast('تم حفظ الرصيد المتبقي');
     });
 }
+function buildProductionReport(employeeId){
+  ensureProductionData();
+  const employees=employeeId?[getProductionEmployee(employeeId)].filter(Boolean):db.prodEmps;
+  const printed=new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  let html='<h1>تقرير الإنتاج</h1><div class="report-date">تاريخ التقرير: '+esc(printed)+'</div>';
+  let preview='<h2 style="margin-top:0">معاينة تقرير الإنتاج</h2>';
+  employees.forEach(e=>{
+    let rows='',total=0;
+    (e.items||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(r=>{
+      const amount=(Number(r.bundles)||0)*(Number(r.price)||0);
+      total+=amount;
+      const d=dateFromKey(r.date);
+      rows+='<tr><td>'+d.getDate()+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'</td>'+
+        '<td>'+esc(r.item)+'</td><td>'+money(r.bundles)+'</td>'+
+        '<td>'+money(r.price)+'</td><td>'+money(amount)+'</td></tr>';
+    });
+    if(!rows)rows='<tr><td colspan="5">لا توجد سجلات إنتاج</td></tr>';
+    const table='<table><thead><tr><th>التاريخ</th><th>الصنف</th><th>عدد الدستة</th><th>السعر للدسته</th><th>الإجمالي</th></tr></thead><tbody>'+rows+
+      '<tr class="total"><td colspan="4">الإجمالي الكلي</td><td>'+money(total)+'</td></tr></tbody></table>';
+    html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+
+      (Number(e.remainingBalance)>0?'<div class="sub"><b>المبلغ المتبقي للموظف: '+money(e.remainingBalance)+'</b></div>':'')+table;
+    preview+='<div class="day"><div class="dayhead"><span>'+esc(e.name)+'</span><span class="pill in">'+money(total)+'</span></div>'+
+      (Number(e.remainingBalance)>0?'<div class="sub"><b>المبلغ المتبقي للموظف: '+money(e.remainingBalance)+'</b></div>':'')+
+      '</div><div style="overflow-x:auto">'+table+'</div>';
+  });
+  document.getElementById('print-report').innerHTML=html;
+  showModal('تقرير إنتاج PDF',preview,'طباعة / حفظ PDF',()=>{
+    modalRoot.innerHTML='';
+    setTimeout(()=>window.print(),50);
+  });
+}
 function chooseReport(){
   if(!db.emps.length){toast('أضف موظفًا أولًا لإنشاء التقرير');return;}
   const options='<option value="all">كل الموظفين</option>'+db.emps.map(e=>
@@ -842,17 +1032,53 @@ function buildReport(employeeId){
 function clearAll(){
   if(!confirm('مسح جميع الموظفين والسجلات نهائيًا من هذا المتصفح؟ صدّر نسخة احتياطية أولًا إن احتجت بياناتك.'))return;
   if(!confirm('تأكيد أخير: لا يمكن التراجع عن المسح.'))return;
-  db={emps:[],next:1};persist();renderHome();toast('تم مسح البيانات');
+  db={emps:[],next:1,prodEmps:[],prodNext:1};persist();renderLanding();toast('تم مسح البيانات');
 }
 app.addEventListener('click',event=>{
   const button=event.target.closest('[data-action]');
   if(!button)return;
   const action=button.dataset.action;
   const id=Number(button.dataset.id);
+  if(action==='open-landing'){renderLanding();return;}
+  if(action==='open-attendance'){renderHome();return;}
+  if(action==='open-production'){renderProductionHome();return;}
+  if(action==='production-detail'){renderProductionDetail(id);return;}
+  if(action==='production-pdf-all'){buildProductionReport(null);return;}
+  if(action==='production-pdf-one'){buildProductionReport(productionEmployeeId);return;}
+  if(action==='add-production-employee'){addProductionEmployee();return;}
+  if(action==='add-production-record'){
+    const employee=getProductionEmployee(productionEmployeeId);
+    if(employee)productionRecordForm(employee);
+    return;
+  }
+  if(action==='edit-production-employee'){editProductionEmployee();return;}
+  if(action==='delete-production-record'){
+    const employee=getProductionEmployee(productionEmployeeId);
+    if(!employee)return;
+    if(confirm('حذف سجل الإنتاج هذا؟')){
+      employee.items=(employee.items||[]).filter(r=>String(r.id)!==String(button.dataset.recordId));
+      persist();renderProductionDetail(employee.id);toast('تم حذف السجل');
+    }
+    return;
+  }
+  if(action==='delete-production-employee'){
+    const employee=getProductionEmployee(productionEmployeeId);
+    if(employee && confirm('حذف موظف الإنتاج "'+employee.name+'" وكل سجلاته؟')){
+      db.prodEmps=db.prodEmps.filter(e=>e.id!==employee.id);
+      persist();renderProductionHome();toast('تم حذف موظف الإنتاج');
+    }
+    return;
+  }
   if(action==='home'){renderHome();return;}
   if(action==='detail'){renderDetail(id);return;}
   if(action==='add-employee'){addEmployee();return;}
-  if(action==='toggle-admin-menu'){adminMenuOpen=!adminMenuOpen;renderHome('',false);return;}
+  if(action==='toggle-admin-menu'){
+    adminMenuOpen=!adminMenuOpen;
+    if(activeSection==='production')renderProductionHome();
+    else if(activeSection==='landing')renderLanding();
+    else renderHome('',false);
+    return;
+  }
   if(action==='toggle-select-mode'){
     bulkSelectMode=!bulkSelectMode;
     selectedEmployeeIds.clear();
