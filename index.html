@@ -10,16 +10,11 @@
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{
-  --bg:#F5F7F9;--card:#FFFFFF;--ink:#243548;--mute:#697886;
-  --line:#E5E9ED;--acc:#2F6F62;--onacc:#FFFFFF;--accbg:#EDF5F2;
-  --adv:#9A6500;--advbg:#FFF7E6;--ok:#28755F;--danger:#B54747;
-  --dangerbg:#FCEEEE;--sh:0 8px 24px rgba(36,53,72,.055)
-}
-@media(prefers-color-scheme:dark){
-  :root{--bg:#F5F7F9;--card:#FFFFFF;--ink:#243548;--mute:#697886;
-    --line:#E5E9ED;--acc:#2F6F62;--onacc:#FFFFFF;--accbg:#EDF5F2;
-    --adv:#9A6500;--advbg:#FFF7E6;--ok:#28755F;--danger:#B54747;
-    --dangerbg:#FCEEEE;--sh:0 8px 24px rgba(36,53,72,.055)}
+  color-scheme:dark;
+  --bg:#111820;--card:#1B2631;--ink:#E8EEF4;--mute:#9AA9B7;
+  --line:#2B3946;--acc:#65B8A2;--onacc:#10221F;--accbg:#213B39;
+  --adv:#E8BC72;--advbg:#3A3327;--ok:#75C9A8;--danger:#F08D8D;
+  --dangerbg:#3D292E;--sh:0 8px 24px rgba(0,0,0,.18)
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:env(safe-area-inset-top)}
@@ -27,7 +22,17 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Cairo,system-
 main{max-width:640px;margin:0 auto;padding:20px 16px calc(48px + env(safe-area-inset-bottom))}
 h1{font-size:26px;letter-spacing:-.4px;margin:10px 0 18px}
 h2{font-size:17px;margin:24px 0 12px}
-.home-head{background:var(--ink);color:var(--bg);border-radius:24px;padding:18px 20px;margin-bottom:16px}
+.home-head{background:#243441;color:#F4F7FA;border-radius:22px;padding:18px 20px;margin-bottom:16px}
+.home-head{position:relative;padding-left:68px}
+.menu-toggle{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:42px;height:42px;
+  border:1px solid #ffffff30;border-radius:13px;background:#ffffff12;color:inherit;display:grid;place-items:center;cursor:pointer}
+.hamburger{display:grid;gap:4px}
+.hamburger i{display:block;width:18px;height:2px;border-radius:2px;background:currentColor}
+.admin-menu{position:absolute;left:12px;top:60px;z-index:4;width:min(250px,calc(100vw - 56px));
+  padding:7px;background:var(--card);border:1px solid var(--line);border-radius:15px;box-shadow:var(--sh)}
+.admin-menu button{display:block;width:100%;text-align:right;padding:11px 12px;border:0;border-radius:10px;background:transparent;color:var(--ink);font-weight:700}
+.admin-menu button:active{background:var(--accbg)}
+.admin-menu button.danger{color:var(--danger)}
 .home-head small{display:block;opacity:.72;margin-bottom:3px}
 .home-head strong{display:block;font-size:21px}
 .dashboard{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px}
@@ -55,9 +60,17 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .b.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
 .b.danger{background:var(--dangerbg);color:var(--danger)}
 .b:active{opacity:.82}
+.b:disabled{opacity:.45;cursor:not-allowed}
 .emp{width:100%;text-align:inherit;background:var(--card);border:1px solid var(--line);
   border-radius:20px;padding:15px;margin:0 0 12px;font:inherit;color:inherit;
   cursor:pointer;display:flex;align-items:center;gap:12px;box-shadow:var(--sh)}
+.employee-line{display:flex;align-items:center;gap:10px}
+.employee-line .emp{flex:1;min-width:0}
+.employee-check{width:24px;height:24px;accent-color:var(--acc);flex:none}
+.bulk-bar{position:sticky;bottom:calc(10px + env(safe-area-inset-bottom));z-index:2;
+  display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);
+  border-radius:16px;padding:10px;margin:12px 0;box-shadow:var(--sh)}
+.bulk-bar .sub{flex:1}
 .emp:active{background:var(--accbg)}
 .av{width:48px;height:48px;border-radius:16px;display:grid;place-items:center;
   font-weight:800;font-size:20px;flex:none;background:linear-gradient(135deg,var(--accbg),var(--card));color:var(--acc)}
@@ -138,6 +151,9 @@ const LEGACY_KEY = 'att_v1';
 let db = { emps: [], next: 1 };
 let idb = null;
 let currentEmployeeId = null;
+let adminMenuOpen = false;
+let bulkSelectMode = false;
+let selectedEmployeeIds = new Set();
 let app = document.getElementById('app');
 let modalRoot = document.getElementById('modal-root');
 
@@ -283,10 +299,12 @@ function stats(e){
   });
   return {hrs,advances,present,absent,leave};
 }
-function renderHome(filterText=''){
+function renderHome(filterText='',focusSearch=true){
   currentEmployeeId=null;
   const q = filterText.trim().toLowerCase();
   const list = db.emps.filter(e=>e.name.toLowerCase().includes(q));
+  const knownIds=new Set(db.emps.map(e=>Number(e.id)));
+  selectedEmployeeIds=new Set([...selectedEmployeeIds].filter(id=>knownIds.has(Number(id))));
   const todayKey=dayKey(new Date());
   let present=0, absent=0, leave=0;
   db.emps.forEach(e=>{
@@ -297,7 +315,15 @@ function renderHome(filterText=''){
   });
   const d=new Date();
   const dateLabel=d.toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long'});
-  let html = '<div class="home-head"><small>'+esc(dateLabel)+'</small><strong>حضور وانصراف الموظفين</strong></div>'+
+  let html = '<div class="home-head"><small>'+esc(dateLabel)+'</small><strong>حضور وانصراف الموظفين</strong>'+
+    '<button class="menu-toggle" data-action="toggle-admin-menu" aria-label="القائمة"><span class="hamburger"><i></i><i></i><i></i></span></button>'+
+    (adminMenuOpen?'<div class="admin-menu">'+
+      '<button data-action="backup">نسخة احتياطية</button>'+
+      '<button data-action="restore">استرجاع نسخة احتياطية</button>'+
+      '<button data-action="pdf-choose">تقرير PDF</button>'+
+      '<button class="danger" data-action="clear-all">مسح كل البيانات</button>'+
+    '</div>':'')+
+    '</div>'+
     '<div class="dashboard">'+
       '<div><b>'+present+'</b><span>حاضر اليوم</span></div>'+
       '<div><b>'+absent+'</b><span>غائب اليوم</span></div>'+
@@ -305,7 +331,8 @@ function renderHome(filterText=''){
     '</div>'+
     '<label class="field"><input id="search" class="search" placeholder="ابحث عن موظف..." value="'+esc(filterText)+'"></label>'+
     '<div class="section-title"><h2>الموظفين</h2><span class="sub">'+db.emps.length+' موظف</span></div>'+
-    '<button class="b" data-action="add-employee" style="width:100%;margin:0 0 14px">+ إضافة موظف</button>';
+    '<div class="bar"><button class="b" data-action="add-employee">+ إضافة موظف</button>'+
+    '<button class="b ghost" data-action="toggle-select-mode">'+(bulkSelectMode?'إلغاء التحديد':'تحديد مجموعة')+'</button></div>';
   if(!list.length){
     html += '<div class="empty">'+(db.emps.length?'لا توجد نتائج':'لسه مفيش موظفين. أضف أول موظف للبدء.')+'</div>';
   }
@@ -317,21 +344,25 @@ function renderHome(filterText=''){
     else if(today && today.in && !today.out) status='<span class="pill in">موجود الآن</span>';
     else if(today && today.out) status='<span class="pill">انصرف</span>';
     const s=stats(e);
-    html += '<button class="emp" data-action="detail" data-id="'+e.id+'">'+
+    const card='<button class="emp" data-action="detail" data-id="'+e.id+'">'+
       '<div class="av">'+esc((e.name.trim()[0]||'؟'))+'</div>'+
       '<div class="grow"><div class="nm">'+esc(e.name)+'</div>'+
       '<div class="sub">الفترة: '+hoursText(s.hrs)+' · سلف '+money(s.advances)+'</div></div>'+status+'</button>';
+    html += bulkSelectMode
+      ? '<div class="employee-line"><input class="employee-check" type="checkbox" data-employee-select="'+e.id+'" aria-label="تحديد '+esc(e.name)+'" '+(selectedEmployeeIds.has(Number(e.id))?'checked':'')+'>'+card+'</div>'
+      : card;
   });
-  html += '<div class="section-title"><h2>الملفات والإدارة</h2></div>'+
-    '<div class="bar"><button class="b ghost" data-action="backup">نسخة احتياطية</button>'+
-    '<button class="b ghost" data-action="pdf-all">تقرير PDF</button></div>'+
-    '<div class="bar"><button class="b danger" data-action="clear-all">مسح كل البيانات</button></div>';
+  if(bulkSelectMode){
+    html+='<div class="bulk-bar"><span class="sub">تم تحديد '+selectedEmployeeIds.size+' موظف</span>'+
+      '<button class="b" data-action="bulk-attendance" '+(selectedEmployeeIds.size?'':'disabled')+'>تسجيل حضور المجموعة</button></div>';
+  }
   app.innerHTML=html;
   const search=document.getElementById('search');
   search.addEventListener('input',()=>renderHome(search.value));
-  // استعادة موضع الكتابة بعد إعادة الرسم.
-  search.focus();
-  search.setSelectionRange(search.value.length,search.value.length);
+  if(focusSearch){
+    search.focus();
+    search.setSelectionRange(search.value.length,search.value.length);
+  }
 }
 function renderDetail(id){
   const e=getEmployee(id);
@@ -606,22 +637,90 @@ function reportRows(e){
   rows+='<tr class="total"><td colspan="4">الإجمالي</td><td>'+money(totalAdvances)+'</td><td>'+hoursText(totalHours)+'</td></tr>';
   return {rows,totalHours,totalAdvances};
 }
+function bulkAttendanceForm(){
+  const employees=db.emps.filter(e=>selectedEmployeeIds.has(Number(e.id)));
+  if(!employees.length){toast('حدد موظفًا واحدًا على الأقل');return;}
+  const now=new Date();
+  const clock=pad(now.getHours())+':'+pad(now.getMinutes());
+  showModal('تسجيل حضور للمجموعة',
+    '<p class="sub">الموظفون المحددون: '+employees.map(e=>esc(e.name)).join('، ')+'</p>'+
+    '<label class="field"><span>التاريخ</span><input id="bulk-date" type="date" max="'+dayKey(now)+'" value="'+dayKey(now)+'"></label>'+
+    '<div class="row"><label class="field grow"><span>ميعاد الحضور</span><input id="bulk-in" type="time" value="'+clock+'"></label>'+
+    '<label class="field grow"><span>ميعاد الانصراف (اختياري)</span><input id="bulk-out" type="time"></label></div>'+
+    '<p class="sub">اترك ميعاد الانصراف فارغًا لو هتسجله لاحقًا.</p>',
+    'تسجيل المجموعة',()=>{
+      const date=document.getElementById('bulk-date').value;
+      const inTime=document.getElementById('bulk-in').value;
+      const outTime=document.getElementById('bulk-out').value;
+      if(!date || date>dayKey(new Date()) || !inTime){toast('اختار تاريخًا وميعاد حضور صحيحين');return;}
+      const timestamp=time=>time?new Date(date+'T'+time+':00').getTime():null;
+      const inStamp=timestamp(inTime);
+      let outStamp=timestamp(outTime);
+      if(outStamp && outStamp<=inStamp)outStamp+=86400000;
+      const batchId=Date.now();
+      const targets=employees.map(e=>({
+        employee:e,
+        key:e.days[date] && e.days[date].p ? date+'~'+batchId : date
+      }));
+      const conflicts=targets.filter(({employee,key})=>{
+        const existing=employee.days[key];
+        return existing && (existing.p || existing.in || existing.out || existing.status);
+      });
+      if(conflicts.length){
+        toast('يوجد سجل مسبق في هذا التاريخ لـ: '+conflicts.map(item=>item.employee.name).join('، '));
+        return;
+      }
+      targets.forEach(({employee,key})=>{
+        const existing=employee.days[key] || {};
+        existing.in=inStamp;
+        if(outStamp)existing.out=outStamp;
+        employee.days[key]=existing;
+      });
+      persist();
+      selectedEmployeeIds.clear();
+      bulkSelectMode=false;
+      modalRoot.innerHTML='';
+      renderHome();
+      toast('تم تسجيل الحضور للمجموعة');
+    });
+}
+function chooseReport(){
+  if(!db.emps.length){toast('أضف موظفًا أولًا لإنشاء التقرير');return;}
+  const options='<option value="all">كل الموظفين</option>'+db.emps.map(e=>
+    '<option value="'+Number(e.id)+'">'+esc(e.name)+'</option>').join('');
+  showModal('اختيار تقرير PDF',
+    '<label class="field"><span>اختر نطاق التقرير</span><select id="report-employee">'+options+'</select></label>'+
+    '<p class="sub">تقرير الكل يعرض جدولًا كاملًا لكل موظف، ثم إجمالي الساعات لكل الموظفين في النهاية.</p>',
+    'عرض التقرير',()=>{
+      const value=document.getElementById('report-employee').value;
+      modalRoot.innerHTML='';
+      buildReport(value==='all'?null:Number(value));
+    });
+}
 function buildReport(employeeId){
+  const allEmployees=employeeId===null;
   const employees=employeeId?[getEmployee(employeeId)].filter(Boolean):db.emps;
   const printed=new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   let html='<h1>تقرير الحضور والانصراف</h1><div class="report-date">تاريخ التقرير: '+esc(printed)+'</div>';
   let preview='<h2 style="margin-top:0">معاينة التقرير</h2>';
+  let grandHours=0,grandAdvances=0;
   if(!employees.length){
     html+='<p>لا توجد بيانات موظفين.</p>';
   }
   employees.forEach(e=>{
     const data=reportRows(e);
+    grandHours+=data.totalHours;
+    grandAdvances+=data.totalAdvances;
     const table='<table><thead><tr><th>التاريخ</th><th>الحالة</th><th>الحضور</th><th>الانصراف</th><th>السلفة</th><th>الساعات</th></tr></thead><tbody>'+data.rows+'</tbody></table>';
     html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+table;
     preview+='<div class="day"><div class="dayhead"><span>'+esc(e.name)+'</span><span class="pill in">'+hoursText(data.totalHours)+'</span></div>'+
       '<div class="sub">إجمالي السلف: '+money(data.totalAdvances)+'</div></div>'+
       '<div style="overflow-x:auto">'+table+'</div>';
   });
+  if(allEmployees){
+    html+='<table><tbody><tr class="total"><td>إجمالي كل الموظفين</td><td>السلف: '+money(grandAdvances)+'</td><td>إجمالي الساعات: '+hoursText(grandHours)+'</td></tr></tbody></table>';
+    preview+='<div class="note">إجمالي كل الموظفين: '+hoursText(grandHours)+' · إجمالي السلف: '+money(grandAdvances)+'</div>';
+  }
   document.getElementById('print-report').innerHTML=html;
   showModal('تقرير PDF',preview,'طباعة / حفظ PDF',()=>{
     modalRoot.innerHTML='';
@@ -641,10 +740,19 @@ app.addEventListener('click',event=>{
   if(action==='home'){renderHome();return;}
   if(action==='detail'){renderDetail(id);return;}
   if(action==='add-employee'){addEmployee();return;}
-  if(action==='backup'){backup();return;}
-  if(action==='pdf-all'){buildReport(null);return;}
+  if(action==='toggle-admin-menu'){adminMenuOpen=!adminMenuOpen;renderHome('',false);return;}
+  if(action==='toggle-select-mode'){
+    bulkSelectMode=!bulkSelectMode;
+    selectedEmployeeIds.clear();
+    renderHome(document.getElementById('search')?.value||'',false);
+    return;
+  }
+  if(action==='bulk-attendance'){bulkAttendanceForm();return;}
+  if(action==='backup'){adminMenuOpen=false;renderHome('',false);backup();return;}
+  if(action==='restore'){adminMenuOpen=false;renderHome('',false);restoreBackup();return;}
+  if(action==='pdf-choose'){adminMenuOpen=false;renderHome('',false);chooseReport();return;}
   if(action==='pdf-one'){buildReport(currentEmployeeId);return;}
-  if(action==='clear-all'){clearAll();return;}
+  if(action==='clear-all'){adminMenuOpen=false;renderHome('',false);clearAll();return;}
   if(action==='edit-employee'){editEmployee();return;}
   if(action==='delete-employee'){
     const e=getEmployee(currentEmployeeId);
@@ -673,6 +781,15 @@ app.addEventListener('click',event=>{
   if(action==='delete-day'){deleteDay(button.dataset.key);return;}
   if(action==='settle'){settlePeriod();return;}
 });
+app.addEventListener('change',event=>{
+  const input=event.target;
+  if(input.matches('[data-employee-select]')){
+    const id=Number(input.dataset.employeeSelect);
+    if(input.checked)selectedEmployeeIds.add(id);
+    else selectedEmployeeIds.delete(id);
+    renderHome(document.getElementById('search')?.value||'',false);
+  }
+});
 modalRoot.addEventListener('click',event=>{
   if(event.target.matches('[data-action="close-modal"]')) modalRoot.innerHTML='';
 });
@@ -681,17 +798,6 @@ modalRoot.addEventListener('change',event=>{
     // يُترك تأكيد الاسترجاع لزر الاسترجاع.
   }
 });
-
-// زر استرجاع النسخة متاح من شاشة إدارة النسخ الاحتياطية.
-const originalBackup=backup;
-backup=function(){
-  originalBackup();
-  const box=document.createElement('div');
-  box.className='day';
-  box.innerHTML='<button class="b ghost" id="restore-btn">استرجاع نسخة من ملف</button>';
-  app.appendChild(box);
-  box.querySelector('#restore-btn').onclick=restoreBackup;
-};
 
 initialize();
 </script>
