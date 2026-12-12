@@ -39,7 +39,8 @@ h2{font-size:17px;margin:24px 0 12px}
 .dashboard div{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 8px;text-align:center}
 .dashboard b{display:block;font-size:20px;color:var(--acc)}
 .dashboard span{font-size:11px;color:var(--mute)}
-.section-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px}
+.section-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px}
+@media(max-width:560px){.section-grid{grid-template-columns:1fr}}
 .section-card{min-height:170px;border:1px solid var(--line);border-radius:22px;padding:18px;
   background:var(--card);color:var(--ink);box-shadow:var(--sh);text-align:right;cursor:pointer}
 .section-card b{display:block;font-size:20px;margin:12px 0 5px}
@@ -162,10 +163,11 @@ const STORE = 'records';
 const RECORD_KEY = 'app';
 const LEGACY_KEY = 'att_v1';
 
-let db = { emps: [], next: 1, prodEmps: [], prodNext: 1 };
+let db = { emps: [], next: 1, prodEmps: [], prodNext: 1, dailyEmps: [], dailyNext: 1 };
 let idb = null;
 let currentEmployeeId = null;
 let productionEmployeeId = null;
+let dailyEmployeeId = null;
 let activeSection = 'landing';
 let adminMenuOpen = false;
 let bulkSelectMode = false;
@@ -280,11 +282,23 @@ function normalizeData(value){
       id: Number(e.id)||i+1,
       name: String(e.name||'موظف إنتاج').trim(),
       remainingBalance: Math.max(0,Number(e.remainingBalance)||0),
+      advances:Array.isArray(e.advances)?e.advances:[],
       items:Array.isArray(e.items)?e.items:[]
+    })):([]),
+    dailyEmps:Array.isArray(value.dailyEmps)?value.dailyEmps.map((e,i)=>({
+      id:Number(e.id)||i+1,
+      name:String(e.name||'موظف يومية').trim(),
+      days: e.days && typeof e.days==='object'?e.days:{},
+      advances:Array.isArray(e.advances)?e.advances:[]
     })):([]),
     prodNext: Math.max(
       Number(value.prodNext)||1,
       ...((Array.isArray(value.prodEmps)?value.prodEmps:[]).map(e=>(Number(e.id)||0)+1)),
+      1
+    ),
+    dailyNext:Math.max(
+      Number(value.dailyNext)||1,
+      ...((Array.isArray(value.dailyEmps)?value.dailyEmps:[]).map(e=>(Number(e.id)||0)+1)),
       1
     ),
     next: Math.max(Number(value.next)||1, ...value.emps.map(e=>(Number(e.id)||0)+1), 1)
@@ -309,7 +323,7 @@ async function initialize(){
         persist();
         toast('تم نقل بياناتك القديمة إلى التخزين المحلي الجديد');
       }else{
-        db = {emps:[],next:1,prodEmps:[],prodNext:1};
+        db = {emps:[],next:1,prodEmps:[],prodNext:1,dailyEmps:[],dailyNext:1};
         persist();
       }
     }
@@ -381,6 +395,10 @@ function renderLanding(){
       '<button class="section-card" data-action="open-production">'+
         '<div class="section-icon">◆</div><b>الإنتاج</b>'+
         '<span>'+((db.prodEmps||[]).length)+' موظف</span>'+
+      '</button>'+
+      '<button class="section-card" data-action="open-daily">'+
+        '<div class="section-icon">◷</div><b>يومية</b>'+
+        '<span>'+((db.dailyEmps||[]).length)+' موظف</span>'+
       '</button>'+
     '</div>';
 }
@@ -464,6 +482,140 @@ function getProductionEmployee(id){
 function productionTotal(e){
   return (e.items||[]).reduce((sum,item)=>sum+(Number(item.bundles)||0)*(Number(item.price)||0),0);
 }
+function ensureDailyData(){
+  if(!Array.isArray(db.dailyEmps))db.dailyEmps=[];
+  if(!db.dailyNext)db.dailyNext=1;
+}
+function getDailyEmployee(id){
+  ensureDailyData();
+  return db.dailyEmps.find(e=>Number(e.id)===Number(id));
+}
+function dailyMinutes(e){
+  let minutes=0;
+  Object.keys(e.days||{}).forEach(k=>{
+    const record=e.days[k];
+    if(record.p) return;
+    minutes+=Math.max(0,Number(record.minutes)||480);
+  });
+  return minutes;
+}
+function dailyReportText(minutes){
+  minutes=Math.max(0,Math.round(Number(minutes)||0));
+  const days=Math.floor(minutes/480);
+  const rest=minutes%480;
+  const whole=days?days+' يوم':'';
+  if(!rest)return whole||'0 يوم';
+  if(rest===120)return whole?(whole+' وربع يوم'):'ربع يوم';
+  if(rest===240)return whole?(whole+' ونصف يوم'):'نصف يوم';
+  if(rest===360)return whole?(whole+' وثلاثة أرباع يوم'):'ثلاثة أرباع يوم';
+  const h=Math.floor(rest/60),m=rest%60;
+  const tail=(h?h+' ساعة':'')+(m?(h?' و':'')+m+' دقيقة':'');
+  return whole?(whole+' و'+tail):tail;
+}
+function renderDailyHome(filterText=''){
+  activeSection='daily';
+  ensureDailyData();
+  const q=filterText.trim().toLowerCase();
+  const list=db.dailyEmps.filter(e=>e.name.toLowerCase().includes(q));
+  let html='<div class="top"><button class="back" data-action="open-landing">‹ الرئيسية</button></div>'+
+    '<h1>يومية</h1>'+
+    '<label class="field"><input class="search" id="daily-search" placeholder="ابحث عن موظف يومية..." value="'+esc(filterText)+'"></label>'+
+    '<div class="section-title"><h2>الموظفين</h2><span class="sub">'+db.dailyEmps.length+' موظف</span></div>'+
+    '<div class="bar"><button class="b" data-action="add-daily-employee">+ إضافة موظف يومية</button>'+
+    '<button class="b ghost" data-action="daily-pdf-all">تقرير PDF</button></div>';
+  if(!list.length)html+='<div class="empty">'+(db.dailyEmps.length?'لا توجد نتائج':'لا يوجد موظفو يومية بعد')+'</div>';
+  list.forEach(e=>{
+    const minutes=dailyMinutes(e);
+    html+='<button class="emp" data-action="daily-detail" data-id="'+e.id+'">'+
+      '<div class="av">'+esc((e.name.trim()[0]||'؟'))+'</div>'+
+      '<div class="grow"><div class="nm">'+esc(e.name)+'</div>'+
+      '<div class="sub">'+dailyReportText(minutes)+'</div></div>'+
+      '<span class="pill in">'+(Object.keys(e.days||{}).filter(k=>!e.days[k].p).length)+' يوم</span></button>';
+  });
+  app.innerHTML=html;
+  const search=document.getElementById('daily-search');
+  search.addEventListener('input',()=>renderDailyHome(search.value));
+  search.focus();
+  search.setSelectionRange(search.value.length,search.value.length);
+}
+function addDailyEmployee(){
+  showModal('إضافة موظف يومية',
+    '<label class="field"><span>اسم الموظف</span><input id="daily-name" maxlength="100"></label>',
+    'إضافة',()=>{
+      const name=document.getElementById('daily-name').value.trim();
+      if(!name){toast('اكتب اسم الموظف');return;}
+      ensureDailyData();
+      db.dailyEmps.push({id:db.dailyNext++,name,days:{},advances:[]});
+      persist();modalRoot.innerHTML='';renderDailyHome();toast('تمت إضافة موظف اليومية');
+    });
+}
+function addDailyRecord(e){
+  showModal('تسجيل يومية',
+    '<label class="field"><span>التاريخ</span><input id="daily-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
+    '<p class="sub">الوقت الافتراضي لليوم كامل: ٨ صباحًا إلى ٥ مساءً، وبحسب التقرير = ٨ ساعات عمل.</p>'+
+    '<label class="field"><span>خصم وقت بالدقائق (اختياري)</span><input id="daily-deduct" type="number" min="0" step="1" inputmode="numeric" value="0"></label>'+
+    '<label class="field"><span>سبب الخصم (اختياري)</span><input id="daily-deduct-note" maxlength="160"></label>',
+    'تسجيل اليوم',()=>{
+      const date=document.getElementById('daily-date').value;
+      const deduct=Math.max(0,Number(document.getElementById('daily-deduct').value)||0);
+      if(!date || date>dayKey(new Date())){toast('اختار تاريخًا صحيحًا');return;}
+      if(e.days[date]&&!e.days[date].p){toast('يوجد تسجيل لهذا اليوم');return;}
+      const key=e.days[date]&&e.days[date].p?date+'~'+Date.now():date;
+      e.days[key]={minutes:Math.max(0,480-deduct),deduct,note:document.getElementById('daily-deduct-note').value.trim()};
+      persist();modalRoot.innerHTML='';renderDailyDetail(e.id);toast('تم تسجيل يومية');
+    });
+}
+function dailyAdvanceForm(e){
+  showModal('سلفة موظف اليومية',
+    '<label class="field"><span>التاريخ</span><input id="daily-advance-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
+    '<label class="field"><span>مبلغ السلفة</span><input id="daily-advance-amount" type="number" min="0.01" step="0.01" inputmode="decimal"></label>',
+    'حفظ السلفة',()=>{
+      const date=document.getElementById('daily-advance-date').value;
+      const amount=Number(document.getElementById('daily-advance-amount').value)||0;
+      if(!date || date>dayKey(new Date()) || amount<=0){toast('أدخل تاريخًا ومبلغًا صحيحين');return;}
+      e.advances=e.advances||[];
+      e.advances.push({id:Date.now(),date,amount});
+      persist();modalRoot.innerHTML='';renderDailyDetail(e.id);toast('تم تسجيل السلفة');
+    });
+}
+function renderDailyDetail(id){
+  const e=getDailyEmployee(id);
+  if(!e){renderDailyHome();return;}
+  activeSection='daily';
+  dailyEmployeeId=e.id;
+  const minutes=dailyMinutes(e);
+  const advances=(e.advances||[]).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
+  let html='<div class="top"><button class="back" data-action="open-daily">‹ رجوع ليومية</button></div>'+
+    '<h1>'+esc(e.name)+'</h1>'+
+    '<div class="sum"><div><b>'+dailyReportText(minutes)+'</b><span>الإجمالي</span></div>'+
+    '<div><b>'+money(advances)+'</b><span>إجمالي السلف</span></div>'+
+    '<div><b>'+Object.keys(e.days||{}).filter(k=>!e.days[k].p).length+'</b><span>عدد السجلات</span></div></div>'+
+    '<div class="bar"><button class="b" data-action="add-daily-record">+ تسجيل يوم ٨–٥</button>'+
+    '<button class="b alt" data-action="add-daily-advance">سلفة</button></div>'+
+    '<div class="bar"><button class="b ghost" data-action="daily-pdf-one">تقرير PDF</button></div>';
+  const keys=Object.keys(e.days||{}).filter(k=>!e.days[k].p).sort().reverse();
+  if(!keys.length)html+='<div class="empty">لا توجد أيام مسجلة</div>';
+  keys.forEach(k=>{
+    const d=dateFromKey(k),record=e.days[k];
+    html+='<div class="prod-history"><div class="dayhead"><span>'+d.getDate()+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'</span>'+
+      '<span class="pill in">'+(Number(record.minutes)==480?'يوم كامل':hoursText((record.minutes||0)/60))+'</span></div>'+
+      (record.note?'<div class="sub">الخصم: '+esc(record.note)+'</div>':'')+
+      '<button class="b danger" data-action="delete-daily-record" data-record-key="'+esc(k)+'" style="width:100%;min-height:42px">حذف اليوم</button></div>';
+  });
+  html+='<hr><div class="bar"><button class="b ghost" data-action="edit-daily-employee">تعديل الاسم</button>'+
+    '<button class="b danger" data-action="delete-daily-employee">حذف الموظف</button></div>';
+  app.innerHTML=html;
+}
+function editDailyEmployee(){
+  const e=getDailyEmployee(dailyEmployeeId);if(!e)return;
+  showModal('تعديل موظف اليومية',
+    '<label class="field"><span>اسم الموظف</span><input id="daily-name" value="'+esc(e.name)+'"></label>',
+    'حفظ',()=>{
+      const name=document.getElementById('daily-name').value.trim();
+      if(!name){toast('اكتب اسم الموظف');return;}
+      e.name=name;persist();modalRoot.innerHTML='';renderDailyDetail(e.id);toast('تم التعديل');
+    });
+}
 function renderProductionHome(filterText=''){
   activeSection='production';
   ensureProductionData();
@@ -504,6 +656,19 @@ function addProductionEmployee(){
       toast('تمت إضافة موظف الإنتاج');
     });
 }
+function productionAdvanceForm(e){
+  showModal('سلفة موظف الإنتاج',
+    '<label class="field"><span>التاريخ</span><input id="prod-advance-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
+    '<label class="field"><span>مبلغ السلفة</span><input id="prod-advance-amount" type="number" min="0.01" step="0.01" inputmode="decimal"></label>',
+    'حفظ السلفة',()=>{
+      const date=document.getElementById('prod-advance-date').value;
+      const amount=Number(document.getElementById('prod-advance-amount').value)||0;
+      if(!date || date>dayKey(new Date()) || amount<=0){toast('أدخل تاريخًا ومبلغًا صحيحين');return;}
+      e.advances=e.advances||[];
+      e.advances.push({id:Date.now(),date,amount});
+      persist();modalRoot.innerHTML='';renderProductionDetail(e.id);toast('تم تسجيل السلفة');
+    });
+}
 function productionRecordForm(e){
   showModal('إضافة إنتاج',
     '<label class="field"><span>التاريخ</span><input id="prod-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
@@ -530,12 +695,16 @@ function renderProductionDetail(id){
   if(!e){renderProductionHome();return;}
   productionEmployeeId=e.id;
   const total=productionTotal(e);
+  const advances=(e.advances||[]).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
   let html='<div class="top"><button class="back" data-action="open-production">‹ رجوع للإنتاج</button></div>'+
     '<h1>'+esc(e.name)+'</h1>'+
     '<div class="sum"><div><b>'+money(total)+'</b><span>إجمالي الإنتاج</span></div>'+
     '<div><b>'+((e.items||[]).length)+'</b><span>عدد السجلات</span></div>'+
     '<div><b>'+money(Number(e.remainingBalance)||0)+'</b><span>المبلغ المتبقي</span></div></div>'+
+    '<div class="sum"><div><b>'+money(advances)+'</b><span>إجمالي السلف</span></div></div>'+
     '<div class="bar"><button class="b" data-action="add-production-record">+ إضافة إنتاج</button>'+
+    '<button class="b alt" data-action="add-production-advance">سلفة</button></div>'+
+    '<div class="bar">'+
     '<button class="b ghost" data-action="production-pdf-one">تقرير PDF</button></div>';
   if(!(e.items||[]).length)html+='<div class="empty">لا توجد سجلات إنتاج</div>';
   (e.items||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(record=>{
@@ -845,6 +1014,30 @@ function mergeImportedData(imported){
       if(!duplicate)target.hist.push(period);
     });
   });
+  ensureProductionData();
+  incoming.prodEmps.forEach(source=>{
+    let target=db.prodEmps.find(e=>e.name.trim()===source.name.trim());
+    if(!target){
+      target={...source,id:db.prodNext++,items:[],advances:[]};
+      db.prodEmps.push(target);
+      addedEmployees++;
+    }
+    (source.items||[]).forEach(item=>{
+      if(!(target.items||[]).some(old=>String(old.id)===String(item.id)))target.items.push(item);
+    });
+  });
+  ensureDailyData();
+  incoming.dailyEmps.forEach(source=>{
+    let target=db.dailyEmps.find(e=>e.name.trim()===source.name.trim());
+    if(!target){
+      target={...source,id:db.dailyNext++,days:{},advances:[]};
+      db.dailyEmps.push(target);
+      addedEmployees++;
+    }
+    Object.keys(source.days||{}).forEach(k=>{
+      if(!target.days[k])target.days[k]=JSON.parse(JSON.stringify(source.days[k]));
+    });
+  });
   return {addedEmployees,addedDays,skippedDays};
 }
 function importDataText(text){
@@ -938,6 +1131,50 @@ function bulkAttendanceForm(){
       toast('تم تسجيل الحضور للمجموعة');
     });
 }
+function buildDailyReport(employeeId){
+  ensureDailyData();
+  const employees=employeeId?[getDailyEmployee(employeeId)].filter(Boolean):db.dailyEmps;
+  const printed=new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  let html='<h1>تقرير اليومية</h1><div class="report-date">تاريخ التقرير: '+esc(printed)+'</div>';
+  let preview='<h2 style="margin-top:0">معاينة تقرير اليومية</h2>';
+  employees.forEach(e=>{
+    const minutes=dailyMinutes(e);
+    const advances=(e.advances||[]).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
+    const keys=Object.keys(e.days||{}).filter(k=>!e.days[k].p).sort();
+    let rows='';
+    keys.forEach(k=>{
+      const d=dateFromKey(k),record=e.days[k];
+      rows+='<tr><td>'+d.getDate()+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'</td>'+
+        '<td>'+((Number(record.minutes||480)>=480)?'يوم':'خصم')+'</td>'+
+        '<td>'+hoursText((Number(record.minutes)||0)/60)+'</td>'+
+        '<td>'+esc(record.note||'')+'</td></tr>';
+    });
+    if(!rows)rows='<tr><td colspan="4">لا توجد أيام مسجلة</td></tr>';
+    const table='<table><thead><tr><th>التاريخ</th><th>الحالة</th><th>الساعات</th><th>الخصم / الملاحظة</th></tr></thead><tbody>'+rows+
+      '<tr class="total"><td colspan="2">الإجمالي</td><td>'+dailyReportText(minutes)+'</td><td>السلف: '+money(advances)+'</td></tr></tbody></table>';
+    html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+table;
+    preview+='<div class="day"><div class="dayhead"><span>'+esc(e.name)+'</span><span class="pill in">'+dailyReportText(minutes)+'</span></div>'+
+      '<div class="sub">إجمالي السلف: '+money(advances)+'</div></div>';
+  });
+  document.getElementById('print-report').innerHTML=html;
+  showModal('تقرير يومية PDF',preview,'طباعة / حفظ PDF',()=>{
+    modalRoot.innerHTML='';
+    setTimeout(()=>window.print(),50);
+  });
+}
+function chooseDailyReport(){
+  ensureDailyData();
+  if(!db.dailyEmps.length){toast('أضف موظف يومية أولًا');return;}
+  const options='<option value="all">كل موظفي اليومية</option>'+db.dailyEmps.map(e=>
+    '<option value="'+Number(e.id)+'">'+esc(e.name)+'</option>').join('');
+  showModal('اختيار تقرير اليومية',
+    '<label class="field"><span>اختر الموظف أو الجميع</span><select id="daily-report-employee">'+options+'</select></label>',
+    'عرض التقرير',()=>{
+      const value=document.getElementById('daily-report-employee').value;
+      modalRoot.innerHTML='';
+      buildDailyReport(value==='all'?null:Number(value));
+    });
+}
 function remainingBalanceForm(){
   if(!db.emps.length){toast('أضف موظفًا أولًا');return;}
   const options=db.emps.map(e=>'<option value="'+Number(e.id)+'">'+esc(e.name)+'</option>').join('');
@@ -967,6 +1204,7 @@ function buildProductionReport(employeeId){
   let preview='<h2 style="margin-top:0">معاينة تقرير الإنتاج</h2>';
   employees.forEach(e=>{
     let rows='',total=0;
+    const advances=(e.advances||[]).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
     (e.items||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(r=>{
       const amount=(Number(r.bundles)||0)*(Number(r.price)||0);
       total+=amount;
@@ -977,7 +1215,9 @@ function buildProductionReport(employeeId){
     });
     if(!rows)rows='<tr><td colspan="5">لا توجد سجلات إنتاج</td></tr>';
     const table='<table><thead><tr><th>التاريخ</th><th>الصنف</th><th>عدد الدستة</th><th>السعر للدسته</th><th>الإجمالي</th></tr></thead><tbody>'+rows+
-      '<tr class="total"><td colspan="4">الإجمالي الكلي</td><td>'+money(total)+'</td></tr></tbody></table>';
+      '<tr class="total"><td colspan="4">إجمالي الإنتاج</td><td>'+money(total)+'</td></tr>'+
+      '<tr class="total"><td colspan="4">إجمالي السلف</td><td>'+money(advances)+'</td></tr>'+
+      '<tr class="total"><td colspan="4">الصافي المستحق</td><td>'+money(total-advances)+'</td></tr></tbody></table>';
     html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+
       (Number(e.remainingBalance)>0?'<div class="sub"><b>المبلغ المتبقي للموظف: '+money(e.remainingBalance)+'</b></div>':'')+table;
     preview+='<div class="day"><div class="dayhead"><span>'+esc(e.name)+'</span><span class="pill in">'+money(total)+'</span></div>'+
@@ -1032,7 +1272,7 @@ function buildReport(employeeId){
 function clearAll(){
   if(!confirm('مسح جميع الموظفين والسجلات نهائيًا من هذا المتصفح؟ صدّر نسخة احتياطية أولًا إن احتجت بياناتك.'))return;
   if(!confirm('تأكيد أخير: لا يمكن التراجع عن المسح.'))return;
-  db={emps:[],next:1,prodEmps:[],prodNext:1};persist();renderLanding();toast('تم مسح البيانات');
+  db={emps:[],next:1,prodEmps:[],prodNext:1,dailyEmps:[],dailyNext:1};persist();renderLanding();toast('تم مسح البيانات');
 }
 app.addEventListener('click',event=>{
   const button=event.target.closest('[data-action]');
@@ -1042,6 +1282,43 @@ app.addEventListener('click',event=>{
   if(action==='open-landing'){renderLanding();return;}
   if(action==='open-attendance'){renderHome();return;}
   if(action==='open-production'){renderProductionHome();return;}
+  if(action==='open-daily'){renderDailyHome();return;}
+  if(action==='daily-detail'){renderDailyDetail(id);return;}
+  if(action==='daily-pdf-all'){chooseDailyReport();return;}
+  if(action==='daily-pdf-one'){buildDailyReport(dailyEmployeeId);return;}
+  if(action==='add-daily-employee'){addDailyEmployee();return;}
+  if(action==='add-daily-record'){
+    const employee=getDailyEmployee(dailyEmployeeId);
+    if(employee)addDailyRecord(employee);
+    return;
+  }
+  if(action==='add-daily-advance'){
+    const employee=getDailyEmployee(dailyEmployeeId);
+    if(employee)dailyAdvanceForm(employee);
+    return;
+  }
+  if(action==='edit-daily-employee'){editDailyEmployee();return;}
+  if(action==='delete-daily-record'){
+    const employee=getDailyEmployee(dailyEmployeeId);
+    if(employee&&confirm('حذف يوم العمل هذا؟')){
+      delete employee.days[button.dataset.recordKey];
+      persist();renderDailyDetail(employee.id);toast('تم حذف اليوم');
+    }
+    return;
+  }
+  if(action==='delete-daily-employee'){
+    const employee=getDailyEmployee(dailyEmployeeId);
+    if(employee&&confirm('حذف موظف اليومية "'+employee.name+'" وكل سجلاته؟')){
+      db.dailyEmps=db.dailyEmps.filter(e=>e.id!==employee.id);
+      persist();renderDailyHome();toast('تم حذف الموظف');
+    }
+    return;
+  }
+  if(action==='add-production-advance'){
+    const employee=getProductionEmployee(productionEmployeeId);
+    if(employee)productionAdvanceForm(employee);
+    return;
+  }
   if(action==='production-detail'){renderProductionDetail(id);return;}
   if(action==='production-pdf-all'){buildProductionReport(null);return;}
   if(action==='production-pdf-one'){buildProductionReport(productionEmployeeId);return;}
@@ -1075,6 +1352,7 @@ app.addEventListener('click',event=>{
   if(action==='toggle-admin-menu'){
     adminMenuOpen=!adminMenuOpen;
     if(activeSection==='production')renderProductionHome();
+    else if(activeSection==='daily')renderDailyHome();
     else if(activeSection==='landing')renderLanding();
     else renderHome('',false);
     return;
