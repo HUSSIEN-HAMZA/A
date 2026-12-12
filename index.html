@@ -255,6 +255,7 @@ function normalizeData(value){
       id: Number(e.id) || i+1,
       name: String(e.name || 'موظف').trim(),
       updatedAt: Number(e.updatedAt)||0,
+      remainingBalance: Math.max(0, Number(e.remainingBalance)||0),
       periodStart: e.periodStart || defaultStart(),
       days: e.days && typeof e.days === 'object' ? e.days : {},
       hist: Array.isArray(e.hist) ? e.hist : []
@@ -362,6 +363,7 @@ function renderHome(filterText='',focusSearch=true){
     (adminMenuOpen?'<div class="admin-menu">'+
       '<button data-action="backup">نسخة احتياطية</button>'+
       '<button data-action="restore">استيراد / دمج بيانات</button>'+
+      '<button data-action="remaining-balance">رصيد متبقي للموظف</button>'+
       '<button data-action="pdf-choose">تقرير PDF</button>'+
       '<button class="danger" data-action="clear-all">مسح كل البيانات</button>'+
     '</div>':'')+
@@ -498,7 +500,7 @@ function addEmployee(){
       const name=document.getElementById('emp-name').value.trim();
       const start=document.getElementById('emp-start').value||defaultStart();
       if(!name){toast('اكتب اسم الموظف');return;}
-      db.emps.push({id:db.next++,name,updatedAt:Date.now(),periodStart:start,days:{},hist:[]});
+      db.emps.push({id:db.next++,name,updatedAt:Date.now(),remainingBalance:0,periodStart:start,days:{},hist:[]});
       persist();modalRoot.innerHTML='';renderHome();toast('تمت إضافة الموظف');
     });
 }
@@ -775,13 +777,34 @@ function bulkAttendanceForm(){
       toast('تم تسجيل الحضور للمجموعة');
     });
 }
+function remainingBalanceForm(){
+  if(!db.emps.length){toast('أضف موظفًا أولًا');return;}
+  const options=db.emps.map(e=>'<option value="'+Number(e.id)+'">'+esc(e.name)+'</option>').join('');
+  showModal('رصيد متبقي للموظف',
+    '<label class="field"><span>اختر الموظف</span><select id="balance-employee">'+options+'</select></label>'+
+    '<label class="field"><span>المبلغ المتبقي له من قبضة سابقة</span><input id="balance-amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>'+
+    '<p class="sub">اترك المبلغ 0 لمسح الرصيد المتبقي. لن تظهر هذه القيمة داخل بطاقة الموظف.</p>',
+    'حفظ الرصيد',()=>{
+      const id=Number(document.getElementById('balance-employee').value);
+      const amount=Number(document.getElementById('balance-amount').value)||0;
+      if(!(amount>=0)){toast('أدخل مبلغًا صحيحًا');return;}
+      const employee=getEmployee(id);
+      if(!employee)return;
+      employee.remainingBalance=Math.max(0,amount);
+      touchEmployee(employee);
+      persist();
+      modalRoot.innerHTML='';
+      renderHome();
+      toast('تم حفظ الرصيد المتبقي');
+    });
+}
 function chooseReport(){
   if(!db.emps.length){toast('أضف موظفًا أولًا لإنشاء التقرير');return;}
   const options='<option value="all">كل الموظفين</option>'+db.emps.map(e=>
     '<option value="'+Number(e.id)+'">'+esc(e.name)+'</option>').join('');
   showModal('اختيار تقرير PDF',
     '<label class="field"><span>اختر نطاق التقرير</span><select id="report-employee">'+options+'</select></label>'+
-    '<p class="sub">تقرير الكل يعرض جدولًا كاملًا لكل موظف، ثم إجمالي الساعات لكل الموظفين في النهاية.</p>',
+    '<p class="sub">تقرير الكل يعرض جدولًا كاملًا لكل موظف مع إجمالياته فقط.</p>',
     'عرض التقرير',()=>{
       const value=document.getElementById('report-employee').value;
       modalRoot.innerHTML='';
@@ -789,31 +812,24 @@ function chooseReport(){
     });
 }
 function buildReport(employeeId){
-  const allEmployees=employeeId===null;
   const employees=employeeId?[getEmployee(employeeId)].filter(Boolean):db.emps;
   const printed=new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   let html='<h1>تقرير الحضور والانصراف</h1><div class="report-date">تاريخ التقرير: '+esc(printed)+'</div>';
   let preview='<h2 style="margin-top:0">معاينة التقرير</h2>';
-  let grandHours=0,grandAdvances=0;
   if(!employees.length){
     html+='<p>لا توجد بيانات موظفين.</p>';
   }
   employees.forEach(e=>{
     const data=reportRows(e);
-    grandHours+=data.totalHours;
-    grandAdvances+=data.totalAdvances;
     const table='<table><thead><tr><th>التاريخ</th><th>الحالة</th><th>الحضور</th><th>الانصراف</th><th>السلفة</th><th>الساعات</th></tr></thead><tbody>'+data.rows+'</tbody></table>';
-    html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+table;
+    html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+
+      '<div class="sub">الرصيد المتبقي له: '+money(Number(e.remainingBalance)||0)+'</div>'+table;
     preview+='<div class="day"><div class="dayhead"><span>'+esc(e.name)+'</span><span class="pill in">'+hoursText(data.totalHours)+'</span></div>'+
       '<div class="sub">ما يعادل: '+reportDaysText(data.totalHours)+'</div>'+
-      '<div class="sub">إجمالي السلف: '+money(data.totalAdvances)+'</div></div>'+
+      '<div class="sub">إجمالي السلف: '+money(data.totalAdvances)+'</div>'+
+      '<div class="sub">الرصيد المتبقي له: '+money(Number(e.remainingBalance)||0)+'</div></div>'+
       '<div style="overflow-x:auto">'+table+'</div>';
   });
-  if(allEmployees){
-    html+='<table><tbody><tr class="total"><td>إجمالي كل الموظفين</td><td>السلف: '+money(grandAdvances)+'</td><td>إجمالي الساعات: '+hoursText(grandHours)+'</td></tr>'+
-      '<tr class="total"><td colspan="3">ما يعادل '+reportDaysText(grandHours)+'</td></tr></tbody></table>';
-    preview+='<div class="note">إجمالي كل الموظفين: '+hoursText(grandHours)+' · ما يعادل '+reportDaysText(grandHours)+' · إجمالي السلف: '+money(grandAdvances)+'</div>';
-  }
   document.getElementById('print-report').innerHTML=html;
   showModal('تقرير PDF',preview,'طباعة / حفظ PDF',()=>{
     modalRoot.innerHTML='';
@@ -843,6 +859,7 @@ app.addEventListener('click',event=>{
   if(action==='bulk-attendance'){bulkAttendanceForm();return;}
   if(action==='backup'){adminMenuOpen=false;renderHome('',false);backup();return;}
   if(action==='restore'){adminMenuOpen=false;renderHome('',false);restoreBackup();return;}
+  if(action==='remaining-balance'){adminMenuOpen=false;renderHome('',false);remainingBalanceForm();return;}
   if(action==='pdf-choose'){adminMenuOpen=false;renderHome('',false);chooseReport();return;}
   if(action==='pdf-one'){buildReport(currentEmployeeId);return;}
   if(action==='clear-all'){adminMenuOpen=false;renderHome('',false);clearAll();return;}
