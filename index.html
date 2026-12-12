@@ -193,8 +193,7 @@ function reportDaysText(hours){
   const remainderMinutes=remainder%60;
   const detail=(remainderHours?remainderHours+' ساعة':'')+
     (remainderMinutes?(remainderHours?' و':'')+remainderMinutes+' دقيقة':'');
-  const dayValue=(minutes/480).toFixed(2);
-  return (prefix?prefix+' و':'')+detail+' ('+dayValue+' يوم)';
+  return (prefix?prefix+' و':'')+detail;
 }
 function hoursOf(o){
   const worked = o && o.in && o.out ? (o.out-o.in)/3600000 : 0;
@@ -725,7 +724,7 @@ function reportRows(e){
     '</tr>';
   });
   rows+='<tr class="total"><td colspan="4">الإجمالي</td><td>'+money(totalAdvances)+'</td><td>'+hoursText(totalHours)+'</td></tr>'+
-    '<tr class="total"><td colspan="6">ما يعادل: '+reportDaysText(totalHours)+' (اليوم = ٨ ساعات)</td></tr>';
+    '<tr class="total"><td colspan="6">ما يعادل '+reportDaysText(totalHours)+'</td></tr>';
   return {rows,totalHours,totalAdvances};
 }
 function bulkAttendanceForm(){
@@ -812,7 +811,7 @@ function buildReport(employeeId){
   });
   if(allEmployees){
     html+='<table><tbody><tr class="total"><td>إجمالي كل الموظفين</td><td>السلف: '+money(grandAdvances)+'</td><td>إجمالي الساعات: '+hoursText(grandHours)+'</td></tr>'+
-      '<tr class="total"><td colspan="3">ما يعادل: '+reportDaysText(grandHours)+' (اليوم = ٨ ساعات)</td></tr></tbody></table>';
+      '<tr class="total"><td colspan="3">ما يعادل '+reportDaysText(grandHours)+'</td></tr></tbody></table>';
     preview+='<div class="note">إجمالي كل الموظفين: '+hoursText(grandHours)+' · ما يعادل '+reportDaysText(grandHours)+' · إجمالي السلف: '+money(grandAdvances)+'</div>';
   }
   document.getElementById('print-report').innerHTML=html;
