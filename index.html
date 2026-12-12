@@ -821,13 +821,14 @@ function buildReport(employeeId){
   }
   employees.forEach(e=>{
     const data=reportRows(e);
+    const remaining=Number(e.remainingBalance)||0;
     const table='<table><thead><tr><th>التاريخ</th><th>الحالة</th><th>الحضور</th><th>الانصراف</th><th>السلفة</th><th>الساعات</th></tr></thead><tbody>'+data.rows+'</tbody></table>';
     html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+
-      '<div class="sub">الرصيد المتبقي له: '+money(Number(e.remainingBalance)||0)+'</div>'+table;
+      (remaining>0?'<div class="sub">باقي له: '+money(remaining)+'</div>':'')+table;
     preview+='<div class="day"><div class="dayhead"><span>'+esc(e.name)+'</span><span class="pill in">'+hoursText(data.totalHours)+'</span></div>'+
       '<div class="sub">ما يعادل: '+reportDaysText(data.totalHours)+'</div>'+
       '<div class="sub">إجمالي السلف: '+money(data.totalAdvances)+'</div>'+
-      '<div class="sub">الرصيد المتبقي له: '+money(Number(e.remainingBalance)||0)+'</div></div>'+
+      (remaining>0?'<div class="sub">باقي له: '+money(remaining)+'</div>':'')+'</div>'+
       '<div style="overflow-x:auto">'+table+'</div>';
   });
   document.getElementById('print-report').innerHTML=html;
