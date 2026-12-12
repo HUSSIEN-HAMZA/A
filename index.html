@@ -181,6 +181,21 @@ function hoursText(h){
   const mins = Math.round(Math.abs(Number(h)||0)*60);
   return (h < 0 && mins ? '-' : '') + Math.floor(mins/60)+'س '+pad(mins%60)+'د';
 }
+function reportDaysText(hours){
+  const minutes=Math.round(Math.max(0,Number(hours)||0)*60);
+  const wholeDays=Math.floor(minutes/480);
+  const remainder=minutes%480;
+  const prefix=wholeDays?wholeDays+' يوم':'';
+  if(!remainder)return prefix || '0 يوم';
+  const fractions={120:'ربع يوم',240:'نصف يوم',360:'ثلاثة أرباع يوم'};
+  if(fractions[remainder])return prefix?prefix+' و'+fractions[remainder]:fractions[remainder];
+  const remainderHours=Math.floor(remainder/60);
+  const remainderMinutes=remainder%60;
+  const detail=(remainderHours?remainderHours+' ساعة':'')+
+    (remainderMinutes?(remainderHours?' و':'')+remainderMinutes+' دقيقة':'');
+  const dayValue=(minutes/480).toFixed(2);
+  return (prefix?prefix+' و':'')+detail+' ('+dayValue+' يوم)';
+}
 function hoursOf(o){
   const worked = o && o.in && o.out ? (o.out-o.in)/3600000 : 0;
   const adjustment = (o && Array.isArray(o.adj) ? o.adj : [])
@@ -709,7 +724,8 @@ function reportRows(e){
       '<td>'+hoursText(worked)+'</td>'+
     '</tr>';
   });
-  rows+='<tr class="total"><td colspan="4">الإجمالي</td><td>'+money(totalAdvances)+'</td><td>'+hoursText(totalHours)+'</td></tr>';
+  rows+='<tr class="total"><td colspan="4">الإجمالي</td><td>'+money(totalAdvances)+'</td><td>'+hoursText(totalHours)+'</td></tr>'+
+    '<tr class="total"><td colspan="6">ما يعادل: '+reportDaysText(totalHours)+' (اليوم = ٨ ساعات)</td></tr>';
   return {rows,totalHours,totalAdvances};
 }
 function bulkAttendanceForm(){
@@ -790,12 +806,14 @@ function buildReport(employeeId){
     const table='<table><thead><tr><th>التاريخ</th><th>الحالة</th><th>الحضور</th><th>الانصراف</th><th>السلفة</th><th>الساعات</th></tr></thead><tbody>'+data.rows+'</tbody></table>';
     html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+table;
     preview+='<div class="day"><div class="dayhead"><span>'+esc(e.name)+'</span><span class="pill in">'+hoursText(data.totalHours)+'</span></div>'+
+      '<div class="sub">ما يعادل: '+reportDaysText(data.totalHours)+'</div>'+
       '<div class="sub">إجمالي السلف: '+money(data.totalAdvances)+'</div></div>'+
       '<div style="overflow-x:auto">'+table+'</div>';
   });
   if(allEmployees){
-    html+='<table><tbody><tr class="total"><td>إجمالي كل الموظفين</td><td>السلف: '+money(grandAdvances)+'</td><td>إجمالي الساعات: '+hoursText(grandHours)+'</td></tr></tbody></table>';
-    preview+='<div class="note">إجمالي كل الموظفين: '+hoursText(grandHours)+' · إجمالي السلف: '+money(grandAdvances)+'</div>';
+    html+='<table><tbody><tr class="total"><td>إجمالي كل الموظفين</td><td>السلف: '+money(grandAdvances)+'</td><td>إجمالي الساعات: '+hoursText(grandHours)+'</td></tr>'+
+      '<tr class="total"><td colspan="3">ما يعادل: '+reportDaysText(grandHours)+' (اليوم = ٨ ساعات)</td></tr></tbody></table>';
+    preview+='<div class="note">إجمالي كل الموظفين: '+hoursText(grandHours)+' · ما يعادل '+reportDaysText(grandHours)+' · إجمالي السلف: '+money(grandAdvances)+'</div>';
   }
   document.getElementById('print-report').innerHTML=html;
   showModal('تقرير PDF',preview,'طباعة / حفظ PDF',()=>{
