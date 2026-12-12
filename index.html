@@ -27,6 +27,16 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Cairo,system-
 main{max-width:640px;margin:0 auto;padding:20px 16px calc(48px + env(safe-area-inset-bottom))}
 h1{font-size:26px;letter-spacing:-.4px;margin:10px 0 18px}
 h2{font-size:17px;margin:24px 0 12px}
+.home-head{background:var(--ink);color:var(--bg);border-radius:24px;padding:18px 20px;margin-bottom:16px}
+.home-head small{display:block;opacity:.72;margin-bottom:3px}
+.home-head strong{display:block;font-size:21px}
+.dashboard{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px}
+.dashboard div{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 8px;text-align:center}
+.dashboard b{display:block;font-size:20px;color:var(--acc)}
+.dashboard span{font-size:11px;color:var(--mute)}
+.section-title{display:flex;align-items:center;justify-content:space-between;margin:8px 2px 10px}
+.section-title h2{margin:0}
+.section-title .sub{font-weight:700}
 button,input,textarea,select{font:inherit}
 button{color:inherit}
 button{transition:transform .12s ease,opacity .12s ease,background .12s ease}
@@ -64,6 +74,9 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .sum b{display:block;font-size:17px;line-height:1.5;overflow-wrap:anywhere}
 .sum span{display:block;font-size:11px;color:var(--mute);line-height:1.35}
 .sum>div:first-child span{color:var(--onacc);opacity:.85}
+.action-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:14px 0}
+.action-grid .b{margin:0;min-height:52px}
+.action-grid .primary{grid-column:1/-1}
 .day{background:var(--card);border:1px solid var(--line);border-radius:19px;
   padding:15px;margin-bottom:11px;box-shadow:var(--sh)}
 .dayhead{display:flex;justify-content:space-between;align-items:center;gap:8px;
@@ -260,9 +273,25 @@ function renderHome(filterText=''){
   currentEmployeeId=null;
   const q = filterText.trim().toLowerCase();
   const list = db.emps.filter(e=>e.name.toLowerCase().includes(q));
-  let html = '<h1>حضور وانصراف الموظفين</h1>'+
-    '<div class="note">البيانات محفوظة على هذا الجهاز والمتصفح فقط. احتفظ بنسخة احتياطية خارج الجهاز.</div>'+
-    '<label class="field"><span>بحث عن موظف</span><input id="search" class="search" placeholder="اكتب اسم الموظف" value="'+esc(filterText)+'"></label>';
+  const todayKey=dayKey(new Date());
+  let present=0, absent=0, leave=0;
+  db.emps.forEach(e=>{
+    const o=e.days[todayKey];
+    if(o && o.status==='absent') absent++;
+    else if(o && o.status==='leave') leave++;
+    else if(o && o.in) present++;
+  });
+  const d=new Date();
+  const dateLabel=d.toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long'});
+  let html = '<div class="home-head"><small>'+esc(dateLabel)+'</small><strong>حضور وانصراف الموظفين</strong></div>'+
+    '<div class="dashboard">'+
+      '<div><b>'+present+'</b><span>حاضر اليوم</span></div>'+
+      '<div><b>'+absent+'</b><span>غائب اليوم</span></div>'+
+      '<div><b>'+leave+'</b><span>إجازة اليوم</span></div>'+
+    '</div>'+
+    '<label class="field"><input id="search" class="search" placeholder="ابحث عن موظف..." value="'+esc(filterText)+'"></label>'+
+    '<div class="section-title"><h2>الموظفين</h2><span class="sub">'+db.emps.length+' موظف</span></div>'+
+    '<button class="b" data-action="add-employee" style="width:100%;margin:0 0 14px">+ إضافة موظف</button>';
   if(!list.length){
     html += '<div class="empty">'+(db.emps.length?'لا توجد نتائج':'لسه مفيش موظفين. أضف أول موظف للبدء.')+'</div>';
   }
@@ -279,7 +308,7 @@ function renderHome(filterText=''){
       '<div class="grow"><div class="nm">'+esc(e.name)+'</div>'+
       '<div class="sub">الفترة: '+hoursText(s.hrs)+' · سلف '+money(s.advances)+'</div></div>'+status+'</button>';
   });
-  html += '<div class="bar"><button class="b" data-action="add-employee">+ إضافة موظف</button></div>'+
+  html += '<div class="section-title"><h2>الملفات والإدارة</h2></div>'+
     '<div class="bar"><button class="b ghost" data-action="backup">نسخة احتياطية</button>'+
     '<button class="b ghost" data-action="csv-all">تصدير CSV</button></div>'+
     '<div class="bar"><button class="b danger" data-action="clear-all">مسح كل البيانات</button></div>';
@@ -306,17 +335,20 @@ function renderDetail(id){
     '<div class="sum"><div><b>'+hoursText(s.hrs)+'</b><span>ساعات الفترة</span></div>'+
     '<div><b>'+money(s.advances)+'</b><span>السلف</span></div>'+
     '<div><b>'+s.present+'</b><span>أيام حضور</span></div></div>'+
-    '<div class="bar"><button class="b" data-action="punch">'+
+    '<div class="action-grid">'+
+    '<button class="b primary" data-action="punch">'+
       (canIn?'تسجيل حضور الآن':canOut?'تسجيل انصراف الآن':'تم تسجيل اليوم')+
-    '</button><button class="b alt" data-action="advance">تسجيل سلفة</button></div>'+
-    '<div class="bar"><button class="b ghost" data-action="absence">تسجيل غياب</button>'+
-    '<button class="b ghost" data-action="leave">تسجيل إجازة</button></div>'+
-    '<div class="bar"><button class="b ghost" data-action="adjust-minus">خصم وقت</button>'+
-    '<button class="b ghost" data-action="adjust-plus">إضافة وقت</button></div>'+
-    '<div class="bar"><button class="b ghost" data-action="add-day">إضافة يوم سابق</button>'+
-    '<button class="b ghost" data-action="edit-employee">تعديل الموظف</button></div>'+
-    '<div class="bar"><button class="b" data-action="settle">تم القبض – إغلاق الفترة</button></div>'+
-    '<div class="bar"><button class="b ghost" data-action="csv-one">تصدير CSV للموظف</button></div>'+
+    '</button>'+
+    '<button class="b alt" data-action="advance">تسجيل سلفة</button>'+
+    '<button class="b ghost" data-action="absence">تسجيل غياب</button>'+
+    '<button class="b ghost" data-action="leave">تسجيل إجازة</button>'+
+    '<button class="b ghost" data-action="adjust-minus">خصم وقت</button>'+
+    '<button class="b ghost" data-action="adjust-plus">إضافة وقت</button>'+
+    '<button class="b ghost" data-action="add-day">إضافة يوم سابق</button>'+
+    '<button class="b ghost" data-action="edit-employee">تعديل الموظف</button>'+
+    '<button class="b primary" data-action="settle">تم القبض – إغلاق الفترة</button>'+
+    '<button class="b ghost primary" data-action="csv-one">تصدير CSV للموظف</button>'+
+    '</div>'+
     '<h2>أيام الفترة الحالية</h2>';
   const keys=activeEntries(e).sort().reverse();
   if(!keys.length) html+='<div class="empty">لا توجد أيام مسجلة في الفترة الحالية</div>';
