@@ -283,13 +283,15 @@ function normalizeData(value){
       name: String(e.name||'موظف إنتاج').trim(),
       remainingBalance: Math.max(0,Number(e.remainingBalance)||0),
       advances:Array.isArray(e.advances)?e.advances:[],
-      items:Array.isArray(e.items)?e.items:[]
+      items:Array.isArray(e.items)?e.items:[],
+      hist:Array.isArray(e.hist)?e.hist:[]
     })):([]),
     dailyEmps:Array.isArray(value.dailyEmps)?value.dailyEmps.map((e,i)=>({
       id:Number(e.id)||i+1,
       name:String(e.name||'موظف يومية').trim(),
       days: e.days && typeof e.days==='object'?e.days:{},
-      advances:Array.isArray(e.advances)?e.advances:[]
+      advances:Array.isArray(e.advances)?e.advances:[],
+      hist:Array.isArray(e.hist)?e.hist:[]
     })):([]),
     prodNext: Math.max(
       Number(value.prodNext)||1,
@@ -480,7 +482,7 @@ function getProductionEmployee(id){
   return db.prodEmps.find(e=>Number(e.id)===Number(id));
 }
 function productionTotal(e){
-  return (e.items||[]).reduce((sum,item)=>sum+(Number(item.bundles)||0)*(Number(item.price)||0),0);
+  return (e.items||[]).filter(item=>!item.p).reduce((sum,item)=>sum+(Number(item.bundles)||0)*(Number(item.price)||0),0);
 }
 function ensureDailyData(){
   if(!Array.isArray(db.dailyEmps))db.dailyEmps=[];
@@ -584,7 +586,7 @@ function renderDailyDetail(id){
   activeSection='daily';
   dailyEmployeeId=e.id;
   const minutes=dailyMinutes(e);
-  const advances=(e.advances||[]).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
+  const advances=(e.advances||[]).filter(a=>!a.p).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
   let html='<div class="top"><button class="back" data-action="open-daily">‹ رجوع ليومية</button></div>'+
     '<h1>'+esc(e.name)+'</h1>'+
     '<div class="sum"><div><b>'+dailyReportText(minutes)+'</b><span>الإجمالي</span></div>'+
@@ -592,7 +594,8 @@ function renderDailyDetail(id){
     '<div><b>'+Object.keys(e.days||{}).filter(k=>!e.days[k].p).length+'</b><span>عدد السجلات</span></div></div>'+
     '<div class="bar"><button class="b" data-action="add-daily-record">+ تسجيل يوم ٨–٥</button>'+
     '<button class="b alt" data-action="add-daily-advance">سلفة</button></div>'+
-    '<div class="bar"><button class="b ghost" data-action="daily-pdf-one">تقرير PDF</button></div>';
+    '<div class="bar"><button class="b ghost" data-action="daily-pdf-one">تقرير PDF</button>'+
+    '<button class="b" data-action="daily-settle">تم القبض</button></div>';
   const keys=Object.keys(e.days||{}).filter(k=>!e.days[k].p).sort().reverse();
   if(!keys.length)html+='<div class="empty">لا توجد أيام مسجلة</div>';
   keys.forEach(k=>{
@@ -695,7 +698,7 @@ function renderProductionDetail(id){
   if(!e){renderProductionHome();return;}
   productionEmployeeId=e.id;
   const total=productionTotal(e);
-  const advances=(e.advances||[]).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
+  const advances=(e.advances||[]).filter(a=>!a.p).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
   let html='<div class="top"><button class="back" data-action="open-production">‹ رجوع للإنتاج</button></div>'+
     '<h1>'+esc(e.name)+'</h1>'+
     '<div class="sum"><div><b>'+money(total)+'</b><span>إجمالي الإنتاج</span></div>'+
@@ -705,9 +708,10 @@ function renderProductionDetail(id){
     '<div class="bar"><button class="b" data-action="add-production-record">+ إضافة إنتاج</button>'+
     '<button class="b alt" data-action="add-production-advance">سلفة</button></div>'+
     '<div class="bar">'+
-    '<button class="b ghost" data-action="production-pdf-one">تقرير PDF</button></div>';
+    '<button class="b ghost" data-action="production-pdf-one">تقرير PDF</button>'+
+    '<button class="b" data-action="production-settle">تم القبض</button></div>';
   if(!(e.items||[]).length)html+='<div class="empty">لا توجد سجلات إنتاج</div>';
-  (e.items||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(record=>{
+  (e.items||[]).filter(r=>!r.p).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(record=>{
     const d=dateFromKey(record.date);
     html+='<div class="prod-history"><div class="dayhead"><span>'+d.getDate()+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'</span>'+
       '<span class="prod-card-total">'+money(record.total||((record.bundles||0)*(record.price||0)))+'</span></div>'+
@@ -1054,8 +1058,10 @@ function importDataText(text){
     toast(e.message || 'ملف JSON غير صالح');
   }
 }
-function reportRows(e){
-  const keys=activeEntries(e).sort();
+function reportRows(e,start,end){
+  let keys=activeEntries(e).sort();
+  if(start)keys=keys.filter(k=>String(k).slice(0,10)>=start);
+  if(end)keys=keys.filter(k=>String(k).slice(0,10)<=end);
   let totalHours=0,totalAdvances=0;
   let rows='';
   if(!keys.length){
@@ -1131,16 +1137,32 @@ function bulkAttendanceForm(){
       toast('تم تسجيل الحضور للمجموعة');
     });
 }
-function buildDailyReport(employeeId){
+function settleDaily(e){
+  if(!confirm('تأكيد تم القبض وإغلاق فترة اليومية؟'))return;
+  const periodId=Date.now();
+  let minutes=0,advances=0;
+  Object.keys(e.days||{}).forEach(k=>{
+    const record=e.days[k];
+    if(!record.p){record.p=periodId;minutes+=Math.max(0,Number(record.minutes)||480)}
+  });
+  (e.advances||[]).forEach(a=>{if(!a.p){a.p=periodId;advances+=(Number(a.amount)||0)}});
+  (e.hist=e.hist||[]).push({id:periodId,at:periodId,minutes,advances});
+  persist();renderDailyDetail(e.id);toast('تم القبض وإغلاق الفترة');
+}
+function buildDailyReport(employeeId,start,end){
   ensureDailyData();
   const employees=employeeId?[getDailyEmployee(employeeId)].filter(Boolean):db.dailyEmps;
   const printed=new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   let html='<h1>تقرير اليومية</h1><div class="report-date">تاريخ التقرير: '+esc(printed)+'</div>';
   let preview='<h2 style="margin-top:0">معاينة تقرير اليومية</h2>';
   employees.forEach(e=>{
-    const minutes=dailyMinutes(e);
-    const advances=(e.advances||[]).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
-    const keys=Object.keys(e.days||{}).filter(k=>!e.days[k].p).sort();
+    const advances=(e.advances||[]).filter(a=>!a.p).filter(a=>
+      (!start||String(a.date)>=start)&&(!end||String(a.date)<=end)
+    ).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
+    let keys=Object.keys(e.days||{}).filter(k=>!e.days[k].p).sort();
+    if(start)keys=keys.filter(k=>k.slice(0,10)>=start);
+    if(end)keys=keys.filter(k=>k.slice(0,10)<=end);
+    let minutes=keys.reduce((sum,k)=>sum+Math.max(0,Number(e.days[k].minutes)||480),0);
     let rows='';
     keys.forEach(k=>{
       const d=dateFromKey(k),record=e.days[k];
@@ -1162,17 +1184,22 @@ function buildDailyReport(employeeId){
     setTimeout(()=>window.print(),50);
   });
 }
-function chooseDailyReport(){
+function chooseDailyReport(employeeId){
   ensureDailyData();
   if(!db.dailyEmps.length){toast('أضف موظف يومية أولًا');return;}
-  const options='<option value="all">كل موظفي اليومية</option>'+db.dailyEmps.map(e=>
-    '<option value="'+Number(e.id)+'">'+esc(e.name)+'</option>').join('');
+  const options='<option value="all"'+(employeeId==null?' selected':'')+'>كل موظفي اليومية</option>'+db.dailyEmps.map(e=>
+    '<option value="'+Number(e.id)+'"'+(employeeId!=null&&Number(e.id)==employeeId?' selected':'')+'>'+esc(e.name)+'</option>').join('');
   showModal('اختيار تقرير اليومية',
-    '<label class="field"><span>اختر الموظف أو الجميع</span><select id="daily-report-employee">'+options+'</select></label>',
+    '<label class="field"><span>اختر الموظف أو الجميع</span><select id="daily-report-employee">'+options+'</select></label>'+
+    '<div class="row"><label class="field grow"><span>من تاريخ</span><input id="daily-report-start" type="date" value="'+defaultStart()+'"></label>'+
+    '<label class="field grow"><span>إلى تاريخ</span><input id="daily-report-end" type="date" value="'+dayKey(new Date())+'"></label></div>',
     'عرض التقرير',()=>{
       const value=document.getElementById('daily-report-employee').value;
+      const start=document.getElementById('daily-report-start').value;
+      const end=document.getElementById('daily-report-end').value;
+      if(start&&end&&start>end){toast('تاريخ البداية بعد تاريخ النهاية');return;}
       modalRoot.innerHTML='';
-      buildDailyReport(value==='all'?null:Number(value));
+      buildDailyReport(value==='all'?null:Number(value),start,end);
     });
 }
 function remainingBalanceForm(){
@@ -1196,7 +1223,33 @@ function remainingBalanceForm(){
       toast('تم حفظ الرصيد المتبقي');
     });
 }
-function buildProductionReport(employeeId){
+function settleProduction(e){
+  if(!confirm('تأكيد تم القبض وإغلاق فترة الإنتاج؟'))return;
+  const periodId=Date.now();
+  let items=0,advances=0;
+  (e.items||[]).forEach(r=>{if(!r.p){r.p=periodId;items++}});
+  (e.advances||[]).forEach(a=>{if(!a.p){a.p=periodId;advances+=(Number(a.amount)||0)}});
+  (e.hist=e.hist||[]).push({id:periodId,at:periodId,items,advances});
+  persist();
+  renderProductionDetail(e.id);
+  toast('تم القبض وإغلاق الفترة');
+}
+function chooseProductionReport(employeeId){
+  ensureProductionData();
+  if(employeeId==null&&!db.prodEmps.length){toast('أضف موظف إنتاج أولًا');return;}
+  if(employeeId!=null&&!getProductionEmployee(employeeId))return;
+  showModal('اختيار فترة تقرير الإنتاج',
+    '<div class="row"><label class="field grow"><span>من تاريخ</span><input id="production-report-start" type="date" value="'+defaultStart()+'"></label>'+
+    '<label class="field grow"><span>إلى تاريخ</span><input id="production-report-end" type="date" value="'+dayKey(new Date())+'"></label></div>',
+    'عرض التقرير',()=>{
+      const start=document.getElementById('production-report-start').value;
+      const end=document.getElementById('production-report-end').value;
+      if(start&&end&&start>end){toast('تاريخ البداية بعد تاريخ النهاية');return;}
+      modalRoot.innerHTML='';
+      buildProductionReport(employeeId,start,end);
+    });
+}
+function buildProductionReport(employeeId,start,end){
   ensureProductionData();
   const employees=employeeId?[getProductionEmployee(employeeId)].filter(Boolean):db.prodEmps;
   const printed=new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
@@ -1204,8 +1257,12 @@ function buildProductionReport(employeeId){
   let preview='<h2 style="margin-top:0">معاينة تقرير الإنتاج</h2>';
   employees.forEach(e=>{
     let rows='',total=0;
-    const advances=(e.advances||[]).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
-    (e.items||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(r=>{
+    const advances=(e.advances||[]).filter(a=>!a.p).filter(a=>
+      (!start||String(a.date)>=start)&&(!end||String(a.date)<=end)
+    ).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
+    (e.items||[]).filter(r=>!r.p).filter(r=>
+      (!start||String(r.date)>=start)&&(!end||String(r.date)<=end)
+    ).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(r=>{
       const amount=(Number(r.bundles)||0)*(Number(r.price)||0);
       total+=amount;
       const d=dateFromKey(r.date);
@@ -1230,20 +1287,25 @@ function buildProductionReport(employeeId){
     setTimeout(()=>window.print(),50);
   });
 }
-function chooseReport(){
+function chooseReport(employeeId){
   if(!db.emps.length){toast('أضف موظفًا أولًا لإنشاء التقرير');return;}
-  const options='<option value="all">كل الموظفين</option>'+db.emps.map(e=>
-    '<option value="'+Number(e.id)+'">'+esc(e.name)+'</option>').join('');
+  const options='<option value="all"'+(employeeId==null?' selected':'')+'>كل الموظفين</option>'+db.emps.map(e=>
+    '<option value="'+Number(e.id)+'"'+(employeeId!=null&&Number(e.id)==employeeId?' selected':'')+'>'+esc(e.name)+'</option>').join('');
   showModal('اختيار تقرير PDF',
     '<label class="field"><span>اختر نطاق التقرير</span><select id="report-employee">'+options+'</select></label>'+
+    '<div class="row"><label class="field grow"><span>من تاريخ</span><input id="report-start" type="date" value="'+defaultStart()+'"></label>'+
+    '<label class="field grow"><span>إلى تاريخ</span><input id="report-end" type="date" value="'+dayKey(new Date())+'"></label></div>'+
     '<p class="sub">تقرير الكل يعرض جدولًا كاملًا لكل موظف مع إجمالياته فقط.</p>',
     'عرض التقرير',()=>{
       const value=document.getElementById('report-employee').value;
+      const start=document.getElementById('report-start').value;
+      const end=document.getElementById('report-end').value;
+      if(start&&end&&start>end){toast('تاريخ البداية بعد تاريخ النهاية');return;}
       modalRoot.innerHTML='';
-      buildReport(value==='all'?null:Number(value));
+      buildReport(value==='all'?null:Number(value),start,end);
     });
 }
-function buildReport(employeeId){
+function buildReport(employeeId,start,end){
   const employees=employeeId?[getEmployee(employeeId)].filter(Boolean):db.emps;
   const printed=new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   let html='<h1>تقرير الحضور والانصراف</h1><div class="report-date">تاريخ التقرير: '+esc(printed)+'</div>';
@@ -1252,7 +1314,7 @@ function buildReport(employeeId){
     html+='<p>لا توجد بيانات موظفين.</p>';
   }
   employees.forEach(e=>{
-    const data=reportRows(e);
+    const data=reportRows(e,start,end);
     const remaining=Number(e.remainingBalance)||0;
     const table='<table><thead><tr><th>التاريخ</th><th>الحالة</th><th>الحضور</th><th>الانصراف</th><th>السلفة</th><th>الساعات</th></tr></thead><tbody>'+data.rows+'</tbody></table>';
     html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+
@@ -1284,8 +1346,8 @@ app.addEventListener('click',event=>{
   if(action==='open-production'){renderProductionHome();return;}
   if(action==='open-daily'){renderDailyHome();return;}
   if(action==='daily-detail'){renderDailyDetail(id);return;}
-  if(action==='daily-pdf-all'){chooseDailyReport();return;}
-  if(action==='daily-pdf-one'){buildDailyReport(dailyEmployeeId);return;}
+  if(action==='daily-pdf-all'){chooseDailyReport(null);return;}
+  if(action==='daily-pdf-one'){chooseDailyReport(dailyEmployeeId);return;}
   if(action==='add-daily-employee'){addDailyEmployee();return;}
   if(action==='add-daily-record'){
     const employee=getDailyEmployee(dailyEmployeeId);
@@ -1295,6 +1357,11 @@ app.addEventListener('click',event=>{
   if(action==='add-daily-advance'){
     const employee=getDailyEmployee(dailyEmployeeId);
     if(employee)dailyAdvanceForm(employee);
+    return;
+  }
+  if(action==='daily-settle'){
+    const employee=getDailyEmployee(dailyEmployeeId);
+    if(employee)settleDaily(employee);
     return;
   }
   if(action==='edit-daily-employee'){editDailyEmployee();return;}
@@ -1319,9 +1386,14 @@ app.addEventListener('click',event=>{
     if(employee)productionAdvanceForm(employee);
     return;
   }
+  if(action==='production-settle'){
+    const employee=getProductionEmployee(productionEmployeeId);
+    if(employee)settleProduction(employee);
+    return;
+  }
   if(action==='production-detail'){renderProductionDetail(id);return;}
-  if(action==='production-pdf-all'){buildProductionReport(null);return;}
-  if(action==='production-pdf-one'){buildProductionReport(productionEmployeeId);return;}
+  if(action==='production-pdf-all'){chooseProductionReport(null);return;}
+  if(action==='production-pdf-one'){chooseProductionReport(productionEmployeeId);return;}
   if(action==='add-production-employee'){addProductionEmployee();return;}
   if(action==='add-production-record'){
     const employee=getProductionEmployee(productionEmployeeId);
@@ -1368,7 +1440,7 @@ app.addEventListener('click',event=>{
   if(action==='restore'){adminMenuOpen=false;renderHome('',false);restoreBackup();return;}
   if(action==='remaining-balance'){adminMenuOpen=false;renderHome('',false);remainingBalanceForm();return;}
   if(action==='pdf-choose'){adminMenuOpen=false;renderHome('',false);chooseReport();return;}
-  if(action==='pdf-one'){buildReport(currentEmployeeId);return;}
+  if(action==='pdf-one'){chooseReport(currentEmployeeId);return;}
   if(action==='clear-all'){adminMenuOpen=false;renderHome('',false);clearAll();return;}
   if(action==='edit-employee'){editEmployee();return;}
   if(action==='delete-employee'){
