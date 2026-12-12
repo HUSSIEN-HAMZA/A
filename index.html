@@ -368,7 +368,6 @@ function showModal(title,body,submitLabel,onSubmit){
     '<h2>'+esc(title)+'</h2>'+body+
     '<div class="bar"><button class="b" id="modal-submit">'+esc(submitLabel||'حفظ')+'</button>'+
     '<button class="b ghost" data-action="close-modal">إلغاء</button></div></section></div>';
-  modalRoot.querySelector('.modal').addEventListener('click',e=>e.stopPropagation());
   modalRoot.querySelector('#modal-submit').onclick=onSubmit;
   const first=modalRoot.querySelector('input,textarea,select');
   if(first) first.focus();
