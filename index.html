@@ -225,6 +225,10 @@ function readStoredData(){
 function persist(){
   if(!idb) return;
   try{
+    if(currentEmployeeId){
+      const active=getEmployee(currentEmployeeId);
+      if(active)touchEmployee(active);
+    }
     const tx = idb.transaction(STORE,'readwrite');
     tx.objectStore(STORE).put({key:RECORD_KEY,data:db});
     tx.onerror = ()=>toast('تعذر حفظ البيانات. صدّر نسخة احتياطية.');
@@ -236,6 +240,7 @@ function normalizeData(value){
     emps: value.emps.map((e,i)=>({
       id: Number(e.id) || i+1,
       name: String(e.name || 'موظف').trim(),
+      updatedAt: Number(e.updatedAt)||0,
       periodStart: e.periodStart || defaultStart(),
       days: e.days && typeof e.days === 'object' ? e.days : {},
       hist: Array.isArray(e.hist) ? e.hist : []
@@ -299,10 +304,33 @@ function stats(e){
   });
   return {hrs,advances,present,absent,leave};
 }
+function lastEmployeeUpdate(e){
+  let latest=Number(e.updatedAt)||0;
+  (e.hist||[]).forEach(p=>{latest=Math.max(latest,Number(p.at)||0)});
+  ensureDays(e);
+  Object.keys(e.days).forEach(k=>{
+    const o=e.days[k];
+    latest=Math.max(latest,Number(o.in)||0,Number(o.out)||0);
+    (o.adj||[]).forEach(a=>{
+      if(Number(a.at)) latest=Math.max(latest,Number(a.at));
+    });
+    if(o.status || o.adv || o.note){
+      const date=new Date(k.slice(0,10)+'T23:59:59');
+      if(!isNaN(date.getTime())) latest=Math.max(latest,date.getTime());
+    }
+  });
+  return latest;
+}
+function touchEmployee(e){
+  e.updatedAt=Date.now();
+}
 function renderHome(filterText='',focusSearch=true){
   currentEmployeeId=null;
   const q = filterText.trim().toLowerCase();
-  const list = db.emps.filter(e=>e.name.toLowerCase().includes(q));
+  const list=db.emps
+    .filter(e=>e.name.toLowerCase().includes(q))
+    .slice()
+    .sort((a,b)=>lastEmployeeUpdate(b)-lastEmployeeUpdate(a) || a.name.localeCompare(b.name,'ar'));
   const knownIds=new Set(db.emps.map(e=>Number(e.id)));
   selectedEmployeeIds=new Set([...selectedEmployeeIds].filter(id=>knownIds.has(Number(id))));
   const todayKey=dayKey(new Date());
@@ -456,7 +484,7 @@ function addEmployee(){
       const name=document.getElementById('emp-name').value.trim();
       const start=document.getElementById('emp-start').value||defaultStart();
       if(!name){toast('اكتب اسم الموظف');return;}
-      db.emps.push({id:db.next++,name,periodStart:start,days:{},hist:[]});
+      db.emps.push({id:db.next++,name,updatedAt:Date.now(),periodStart:start,days:{},hist:[]});
       persist();modalRoot.innerHTML='';renderHome();toast('تمت إضافة الموظف');
     });
 }
@@ -620,6 +648,7 @@ function mergeImportedData(imported){
       db.emps.push(target);
       addedEmployees++;
     }
+    touchEmployee(target);
     ensureDays(target);
     Object.keys(source.days).forEach(key=>{
       if(!target.days[key]){
@@ -721,6 +750,7 @@ function bulkAttendanceForm(){
         existing.in=inStamp;
         if(outStamp)existing.out=outStamp;
         employee.days[key]=existing;
+        touchEmployee(employee);
       });
       persist();
       selectedEmployeeIds.clear();
