@@ -174,6 +174,18 @@ let bulkSelectMode = false;
 let selectedEmployeeIds = new Set();
 let app = document.getElementById('app');
 let modalRoot = document.getElementById('modal-root');
+const GOOGLE_CLIENT_ID_KEY = 'attendance_google_client_id';
+const GOOGLE_BACKUP_TIME_KEY = 'attendance_google_backup_time';
+const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+let googleTokenClient = null;
+let googleTokenClientId = '';
+let googleAccessToken = '';
+let googleTokenExpiresAt = 0;
+let googleTokenRequest = null;
+let googleBackupBusy = false;
+let googleAutoRetryBlocked = false;
+let googleBackupTimer = null;
+let googleBackupCheckHandler = null;
 
 const AR_DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
@@ -333,6 +345,7 @@ async function initialize(){
       if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
     }catch(e){}
     renderLanding();
+    startGoogleBackupScheduler();
   }catch(e){
     app.innerHTML = '<div class="day"><h1>تعذر تشغيل التخزين</h1><p class="sub">'+
       esc(e.message || 'المتصفح لا يدعم IndexedDB')+
@@ -423,10 +436,12 @@ function renderHome(filterText='',focusSearch=true){
   });
   const d=new Date();
   const dateLabel=d.toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long'});
-  let html = '<div class="home-head"><small>'+esc(dateLabel)+'</small><strong>حضور وانصراف الموظفين</strong>'+
+  let html = '<div class="top"><button class="back" data-action="open-landing">الرئيسية</button></div>'+
+    '<div class="home-head"><small>'+esc(dateLabel)+'</small><strong>حضور وانصراف الموظفين</strong>'+
     '<button class="menu-toggle" data-action="toggle-admin-menu" aria-label="القائمة"><span class="hamburger"><i></i><i></i><i></i></span></button>'+
     (adminMenuOpen?'<div class="admin-menu">'+
       '<button data-action="backup">نسخة احتياطية</button>'+
+      '<button data-action="google-drive-setup">نسخ تلقائي إلى Google Drive</button>'+
       '<button data-action="restore">استيراد / دمج بيانات</button>'+
       '<button data-action="remaining-balance">رصيد متبقي للموظف</button>'+
       '<button data-action="pdf-choose">تقرير PDF</button>'+
@@ -968,6 +983,197 @@ function backup(){
     JSON.stringify(payload,null,2),'application/json;charset=utf-8');
   toast('تم تنزيل النسخة الاحتياطية');
 }
+function loadGoogleIdentity(){
+  if(window.google && google.accounts && google.accounts.oauth2)return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+    const existing=document.querySelector('script[data-google-identity]');
+    if(existing){
+      existing.addEventListener('load',resolve,{once:true});
+      existing.addEventListener('error',()=>reject(new Error('تعذر تحميل خدمة Google')), {once:true});
+      return;
+    }
+    const script=document.createElement('script');
+    script.src='https://accounts.google.com/gsi/client';
+    script.async=true;
+    script.defer=true;
+    script.dataset.googleIdentity='true';
+    script.onload=resolve;
+    script.onerror=()=>{
+      script.remove();
+      reject(new Error('تعذر تحميل خدمة Google'));
+    };
+    document.head.appendChild(script);
+  });
+}
+async function requestGoogleAccessToken(clientId,prompt=''){
+  await loadGoogleIdentity();
+  if(!googleTokenClient || googleTokenClientId!==clientId){
+    googleAccessToken='';
+    googleTokenExpiresAt=0;
+    googleTokenClient=google.accounts.oauth2.initTokenClient({
+      client_id:clientId,
+      scope:GOOGLE_DRIVE_SCOPE,
+      callback:response=>{
+        const request=googleTokenRequest;
+        googleTokenRequest=null;
+        if(response.error){
+          request?.reject(new Error(response.error_description||'تعذر ربط Google Drive'));
+          return;
+        }
+        googleAccessToken=response.access_token;
+        googleTokenExpiresAt=Date.now()+(Number(response.expires_in)||3600)*1000-60000;
+        request?.resolve(googleAccessToken);
+      },
+      error_callback:error=>{
+        const request=googleTokenRequest;
+        googleTokenRequest=null;
+        request?.reject(new Error(error.message||'تعذر فتح نافذة تسجيل الدخول إلى Google'));
+      }
+    });
+    googleTokenClientId=clientId;
+  }
+  if(googleAccessToken && Date.now()<googleTokenExpiresAt)return googleAccessToken;
+  if(googleTokenRequest)throw new Error('طلب تسجيل الدخول إلى Google قيد التنفيذ');
+  return new Promise((resolve,reject)=>{
+    googleTokenRequest={resolve,reject};
+    try{
+      googleTokenClient.requestAccessToken({prompt});
+    }catch(error){
+      googleTokenRequest=null;
+      reject(error);
+    }
+  });
+}
+async function googleDriveRequest(token,url,options={}){
+  const response=await fetch(url,{
+    ...options,
+    headers:{Authorization:'Bearer '+token,...(options.headers||{})}
+  });
+  if(!response.ok){
+    let message='تعذر الاتصال بـ Google Drive';
+    try{
+      const error=await response.json();
+      message=error.error?.message||message;
+    }catch(e){}
+    throw new Error(message);
+  }
+  return response;
+}
+async function googleBackupFile(token){
+  const query=encodeURIComponent("name = 'attendance-backup.json' and trashed = false");
+  const url='https://www.googleapis.com/drive/v3/files?q='+query+
+    '&spaces=drive&orderBy=modifiedTime%20desc&pageSize=10&fields=files(id,name,modifiedTime)';
+  const response=await googleDriveRequest(token,url);
+  const result=await response.json();
+  return result.files?.[0]||null;
+}
+async function uploadGoogleBackup(token){
+  if(googleBackupBusy)return;
+  googleBackupBusy=true;
+  try{
+    const file=await googleBackupFile(token);
+    const content=JSON.stringify({
+      format:'employee-attendance',
+      version:1,
+      exportedAt:new Date().toISOString(),
+      data:db
+    });
+    if(file){
+      await googleDriveRequest(token,
+        'https://www.googleapis.com/upload/drive/v3/files/'+encodeURIComponent(file.id)+'?uploadType=media',
+        {method:'PATCH',headers:{'Content-Type':'application/json'},body:content});
+    }else{
+      const created=await googleDriveRequest(token,
+        'https://www.googleapis.com/drive/v3/files?fields=id',
+        {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+          name:'attendance-backup.json',
+          mimeType:'application/json'
+        })});
+      const newFile=await created.json();
+      await googleDriveRequest(token,
+        'https://www.googleapis.com/upload/drive/v3/files/'+encodeURIComponent(newFile.id)+'?uploadType=media',
+        {method:'PATCH',headers:{'Content-Type':'application/json'},body:content});
+    }
+    localStorage.setItem(GOOGLE_BACKUP_TIME_KEY,String(Date.now()));
+    googleAutoRetryBlocked=false;
+    return true;
+  }finally{
+    googleBackupBusy=false;
+  }
+}
+function googleDriveSetup(){
+  let clientId='';
+  try{clientId=localStorage.getItem(GOOGLE_CLIENT_ID_KEY)||'';}catch(e){}
+  showModal('النسخ الاحتياطي على Google Drive',
+    '<div class="note">يتم حفظ نسخة من بياناتك في Google Drive كل ٢٤ ساعة أثناء فتح الموقع. '+
+    'أدخل OAuth Client ID الخاص بتطبيق الويب بعد تفعيل Google Drive API. لا تضع Client Secret هنا.</div>'+
+    '<label class="field"><span>Google OAuth Client ID</span><input id="google-client-id" dir="ltr" value="'+esc(clientId)+'" placeholder="xxxxx.apps.googleusercontent.com"></label>'+
+    '<p class="sub">في إعداد OAuth أضف عنوان الموقع الحالي ضمن Authorized JavaScript origins. أول ربط يحتاج موافقتك على Google Drive.</p>'+
+    '<button class="b ghost" type="button" id="google-restore" style="width:100%;margin-top:8px">استعادة النسخة من Google Drive</button>',
+    'ربط Google وعمل نسخة الآن',async()=>{
+      const id=document.getElementById('google-client-id').value.trim();
+      if(!id){toast('أدخل Google OAuth Client ID');return;}
+      try{
+        localStorage.setItem(GOOGLE_CLIENT_ID_KEY,id);
+        const token=await requestGoogleAccessToken(id,'consent');
+        await uploadGoogleBackup(token);
+        startGoogleBackupScheduler();
+        modalRoot.innerHTML='';
+        toast('تم ربط Google Drive وحفظ النسخة');
+      }catch(error){
+        toast(error.message||'تعذر حفظ النسخة على Google Drive');
+      }
+    });
+  modalRoot.querySelector('#google-restore').onclick=async()=>{
+    const id=document.getElementById('google-client-id').value.trim();
+    if(!id){toast('أدخل Google OAuth Client ID');return;}
+    try{
+      localStorage.setItem(GOOGLE_CLIENT_ID_KEY,id);
+      const token=await requestGoogleAccessToken(id,'consent');
+      const file=await googleBackupFile(token);
+      if(!file){toast('لا توجد نسخة محفوظة على Google Drive');return;}
+      if(!confirm('سيتم استبدال البيانات الحالية بالنسخة المحفوظة في Google Drive. هل تريد المتابعة؟'))return;
+      const response=await googleDriveRequest(token,
+        'https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(file.id)+'?alt=media');
+      const payload=await response.json();
+      db=normalizeData(payload.data||payload);
+      persist();
+      modalRoot.innerHTML='';
+      renderLanding();
+      toast('تم استرجاع النسخة من Google Drive');
+    }catch(error){
+      toast(error.message||'تعذر استرجاع النسخة من Google Drive');
+    }
+  };
+}
+function startGoogleBackupScheduler(){
+  if(googleBackupTimer)clearInterval(googleBackupTimer);
+  if(googleBackupCheckHandler){
+    document.removeEventListener('visibilitychange',googleBackupCheckHandler);
+    window.removeEventListener('focus',googleBackupCheckHandler);
+  }
+  let clientId='';
+  try{clientId=localStorage.getItem(GOOGLE_CLIENT_ID_KEY)||'';}catch(e){}
+  if(!clientId)return;
+  const checkBackup=async()=>{
+    if(document.visibilityState==='hidden'||googleAutoRetryBlocked||googleBackupBusy)return;
+    const last=Number(localStorage.getItem(GOOGLE_BACKUP_TIME_KEY))||0;
+    if(Date.now()-last<24*60*60*1000)return;
+    try{
+      const token=await requestGoogleAccessToken(clientId,'');
+      await uploadGoogleBackup(token);
+      toast('تم تحديث النسخة الاحتياطية على Google Drive');
+    }catch(error){
+      googleAutoRetryBlocked=true;
+      toast('افتح إعداد النسخ الاحتياطي وأعد ربط Google Drive لإكمال النسخ التلقائي');
+    }
+  };
+  googleBackupCheckHandler=checkBackup;
+  checkBackup();
+  googleBackupTimer=setInterval(checkBackup,60000);
+  document.addEventListener('visibilitychange',googleBackupCheckHandler);
+  window.addEventListener('focus',googleBackupCheckHandler);
+}
 function restoreBackup(){
   showModal('استيراد ودمج البيانات',
     '<p class="sub">سيتم إضافة الموظفين والسجلات غير الموجودة فقط. بياناتك الحالية لن تُستبدل.</p>'+
@@ -1437,6 +1643,7 @@ app.addEventListener('click',event=>{
   }
   if(action==='bulk-attendance'){bulkAttendanceForm();return;}
   if(action==='backup'){adminMenuOpen=false;renderHome('',false);backup();return;}
+  if(action==='google-drive-setup'){adminMenuOpen=false;renderHome('',false);googleDriveSetup();return;}
   if(action==='restore'){adminMenuOpen=false;renderHome('',false);restoreBackup();return;}
   if(action==='remaining-balance'){adminMenuOpen=false;renderHome('',false);remainingBalanceForm();return;}
   if(action==='pdf-choose'){adminMenuOpen=false;renderHome('',false);chooseReport();return;}
