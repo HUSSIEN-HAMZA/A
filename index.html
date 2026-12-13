@@ -323,16 +323,20 @@ function endDayReminderEnabled(){
   try{return localStorage.getItem(END_DAY_REMINDER_ENABLED_KEY)==='1';}
   catch(e){return false;}
 }
+function isNonAttendanceWeeklyOff(date){
+  return date.getDay()===5;
+}
 function getEndDayMissingRecords(date=new Date()){
   const key=dayKey(date);
+  const weeklyOff=isNonAttendanceWeeklyOff(date);
   const attendance=db.emps.filter(e=>{
     const record=e.days&&e.days[key];
     return !record||(!['absent','leave'].includes(record.status)&&!(record.in&&record.out));
   }).map(e=>e.name);
-  const production=(db.prodEmps||[]).filter(e=>
+  const production=weeklyOff?[]:(db.prodEmps||[]).filter(e=>
     !(e.items||[]).some(item=>String(item.date||'').slice(0,10)===key)
   ).map(e=>e.name);
-  const daily=(db.dailyEmps||[]).filter(e=>!(e.days&&e.days[key])).map(e=>e.name);
+  const daily=weeklyOff?[]:(db.dailyEmps||[]).filter(e=>!(e.days&&e.days[key])).map(e=>e.name);
   return {attendance,production,daily};
 }
 function showEndDayReminder(){
@@ -807,7 +811,7 @@ function renderLanding(){
       '</button>'+
     '</div>'+
     '<div class="sync-card"><div><strong>تذكير التسجيلات الناقصة</strong>'+
-        '<div class="sub">يفحص الحضور والإنتاج واليومية الساعة ٩ مساءً، إذا كان التطبيق مفتوحًا أو عند فتحه بعد ذلك.</div></div>'+
+        '<div class="sub">يفحص الحضور والإنتاج واليومية الساعة ٩ مساءً، إذا كان التطبيق مفتوحًا أو عند فتحه بعد ذلك. الجمعة إجازة للإنتاج واليومية.</div></div>'+
         '<div class="bar" style="margin-bottom:0">'+reminderButton+'</div></div>'+
     '<div class="sync-card"><div class="row"><div><strong>المزامنة السحابية</strong>'+
       '<div class="sub">'+esc(syncText)+'</div></div></div>'+
