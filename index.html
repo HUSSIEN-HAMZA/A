@@ -358,10 +358,26 @@ async function uploadFirebaseState(){
   if(!firebaseUser||!firestoreDb)return;
   const ref=firebaseStateRef();
   if(!ref)return;
-  db.updatedAt=Math.max(Date.now(),firebaseRemoteUpdatedAt+1);
   cloudSyncStatus='syncing';
   rerenderActiveSection();
   try{
+    const snapshot=await getDoc(ref);
+    if(snapshot.exists()&&!firebaseClearPending){
+      const remote=snapshot.data();
+      const remoteUpdated=firebaseUpdatedMillis(remote.updatedAt);
+      if(remoteUpdated>0)firebaseRemoteUpdatedAt=Math.max(firebaseRemoteUpdatedAt,remoteUpdated);
+      if((!hasMeaningfulData(db)&&hasMeaningfulData(remote.data))||
+         (hasMeaningfulData(db)&&hasMeaningfulData(remote.data)&&remoteUpdated>(Number(db.updatedAt)||0))){
+        applyFirebaseState(remote,true);
+        return;
+      }
+      if(remote.cleared===true&&!hasMeaningfulData(remote.data)&&
+         (!hasMeaningfulData(db)||remoteUpdated>(Number(db.updatedAt)||0))){
+        applyFirebaseState(remote,true);
+        return;
+      }
+    }
+    db.updatedAt=Math.max(Date.now(),firebaseRemoteUpdatedAt+1);
     await setDoc(ref,{
       updatedAt:serverTimestamp(),
       cleared:firebaseClearPending&&!hasMeaningfulData(db),
