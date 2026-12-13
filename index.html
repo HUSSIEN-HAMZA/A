@@ -222,6 +222,10 @@ let cloudWriteTimer=null;
 let cloudSyncStatus='local';
 let firebaseClearPending=false;
 let firebaseRemoteUpdatedAt=0;
+const END_DAY_REMINDER_ENABLED_KEY='attendance_end_day_reminder_enabled';
+const END_DAY_REMINDER_LAST_KEY='attendance_end_day_reminder_last';
+const END_DAY_REMINDER_HOUR=21;
+let endDayReminderTimer=null;
 const GOOGLE_CLIENT_ID_KEY = 'attendance_google_client_id';
 const GOOGLE_BACKUP_TIME_KEY = 'attendance_google_backup_time';
 const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -291,6 +295,101 @@ function toast(message){
   el.textContent = message;
   document.body.appendChild(el);
   setTimeout(()=>el.remove(),2800);
+}
+function endDayReminderEnabled(){
+  try{return localStorage.getItem(END_DAY_REMINDER_ENABLED_KEY)==='1';}
+  catch(e){return false;}
+}
+function getEndDayMissingRecords(date=new Date()){
+  const key=dayKey(date);
+  const attendance=db.emps.filter(e=>{
+    const record=e.days&&e.days[key];
+    return !record||(!['absent','leave'].includes(record.status)&&!(record.in&&record.out));
+  }).map(e=>e.name);
+  const production=(db.prodEmps||[]).filter(e=>
+    !(e.items||[]).some(item=>String(item.date||'').slice(0,10)===key)
+  ).map(e=>e.name);
+  const daily=(db.dailyEmps||[]).filter(e=>!(e.days&&e.days[key])).map(e=>e.name);
+  return {attendance,production,daily};
+}
+function showEndDayReminder(){
+  const missing=getEndDayMissingRecords();
+  const sections=[
+    ['الحضور والانصراف',missing.attendance],
+    ['الإنتاج',missing.production],
+    ['اليومية',missing.daily]
+  ].filter(([,names])=>names.length);
+  if(!sections.length)return;
+  const lines=sections.map(([title,names])=>
+    '<p><b>'+title+' ('+names.length+'):</b> '+names.map(esc).join('، ')+'</p>'
+  ).join('');
+  const summary=sections.map(([title,names])=>title+': '+names.length).join('، ');
+  if('Notification' in window&&Notification.permission==='granted'){
+    try{
+      const notification=new Notification('تسجيلات اليوم غير مكتملة',{body:summary,tag:'attendance-end-day-'+dayKey(new Date())});
+      notification.onclick=()=>{window.focus();notification.close();};
+      return;
+    }catch(error){}
+  }
+  showModal('تذكير بتسجيلات اليوم',lines,'حسنًا',()=>{modalRoot.innerHTML='';});
+}
+function checkEndDayReminder(){
+  if(!endDayReminderEnabled())return;
+  const now=new Date();
+  if(now.getHours()<END_DAY_REMINDER_HOUR)return;
+  if(cloudSyncStatus==='syncing'){
+    endDayReminderTimer=setTimeout(()=>{
+      checkEndDayReminder();
+      if(cloudSyncStatus!=='syncing')scheduleEndDayReminder();
+    },5000);
+    return;
+  }
+  const today=dayKey(now);
+  try{
+    if(localStorage.getItem(END_DAY_REMINDER_LAST_KEY)===today)return;
+    localStorage.setItem(END_DAY_REMINDER_LAST_KEY,today);
+  }catch(e){
+    toast('تعذر حفظ حالة تذكير اليوم في هذا المتصفح');
+    return;
+  }
+  showEndDayReminder();
+}
+function scheduleEndDayReminder(){
+  if(endDayReminderTimer)clearTimeout(endDayReminderTimer);
+  if(!endDayReminderEnabled())return;
+  const now=new Date();
+  const next=new Date(now);
+  next.setHours(END_DAY_REMINDER_HOUR,0,0,0);
+  if(next<=now)next.setDate(next.getDate()+1);
+  const delay=Math.max(1000,next.getTime()-now.getTime());
+  endDayReminderTimer=setTimeout(()=>{
+    checkEndDayReminder();
+    if(cloudSyncStatus!=='syncing')scheduleEndDayReminder();
+  },delay);
+}
+async function toggleEndDayReminder(){
+  if(endDayReminderEnabled()){
+    try{localStorage.removeItem(END_DAY_REMINDER_ENABLED_KEY);}
+    catch(e){toast('تعذر إيقاف التنبيه في هذا المتصفح');return;}
+    if(endDayReminderTimer)clearTimeout(endDayReminderTimer);
+    endDayReminderTimer=null;
+    renderLanding();
+    toast('تم إيقاف تنبيه نهاية اليوم');
+    return;
+  }
+  if('Notification' in window&&Notification.permission==='default'){
+    try{await Notification.requestPermission();}
+    catch(e){}
+  }
+  try{localStorage.setItem(END_DAY_REMINDER_ENABLED_KEY,'1');}
+  catch(e){toast('تعذر حفظ إعداد التنبيه في هذا المتصفح');return;}
+  scheduleEndDayReminder();
+  renderLanding();
+  const hasNotifications='Notification' in window&&Notification.permission==='granted';
+  toast(hasNotifications?
+    'تم تفعيل تنبيه الساعة ٩ مساءً؛ يلزم بقاء التطبيق مفتوحًا':
+    'تم تفعيل التذكير داخل التطبيق الساعة ٩ مساءً؛ يلزم فتح التطبيق');
+  checkEndDayReminder();
 }
 function openDatabase(){
   return new Promise((resolve,reject)=>{
@@ -385,6 +484,7 @@ async function uploadFirebaseState(){
     },{merge:false});
     if(firebaseClearPending&&!hasMeaningfulData(db))firebaseClearPending=false;
     cloudSyncStatus='synced';
+    checkEndDayReminder();
   }catch(error){
     cloudSyncStatus='error';
     toast(error.message||'تعذرت المزامنة السحابية');
@@ -424,6 +524,7 @@ function applyFirebaseState(remote,force=false){
   persist(true);
   cloudSyncStatus='synced';
   rerenderActiveSection();
+  checkEndDayReminder();
   toast('تمت مزامنة البيانات من حسابك');
 }
 function subscribeFirebaseState(){
@@ -465,6 +566,7 @@ function subscribeFirebaseState(){
         }else{
           cloudSyncStatus='synced';
           rerenderActiveSection();
+          checkEndDayReminder();
         }
       }else{
         scheduleFirebaseWrite();
@@ -496,6 +598,7 @@ async function initializeFirebaseSync(){
     firebaseApp=initializeApp(FIREBASE_CONFIG);
     firebaseAuth=getAuth(firebaseApp);
     firestoreDb=getFirestore(firebaseApp);
+    cloudSyncStatus='syncing';
     try{await getRedirectResult(firebaseAuth);}catch(error){}
     onAuthStateChanged(firebaseAuth,user=>{
       firebaseUser=user;
@@ -511,11 +614,13 @@ async function initializeFirebaseSync(){
       }
       renderLanding();
       if(user)subscribeFirebaseState();
+      checkEndDayReminder();
     });
     const refreshOnVisible=()=>{
       if(document.visibilityState==='visible'&&firebaseUser&&firestoreDb){
         subscribeFirebaseState();
       }
+      if(document.visibilityState==='visible')checkEndDayReminder();
     };
     document.addEventListener('visibilitychange',refreshOnVisible);
     window.addEventListener('focus',refreshOnVisible);
@@ -592,6 +697,8 @@ async function initialize(){
     }catch(e){}
     renderLanding();
     startGoogleBackupScheduler();
+    scheduleEndDayReminder();
+    setTimeout(checkEndDayReminder,5000);
     initializeFirebaseSync();
   }catch(e){
     app.innerHTML = '<div class="day"><h1>تعذر تشغيل التخزين</h1><p class="sub">'+
@@ -650,6 +757,9 @@ function renderLanding(){
   const dateLabel=d.toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long'});
   let syncText='غير متصل بالمزامنة';
   let syncButton='<button class="b" data-action="cloud-sync-login">تسجيل الدخول والمزامنة</button>';
+  const reminderEnabled=endDayReminderEnabled();
+  const reminderButton='<button class="b '+(reminderEnabled?'danger':'ghost')+'" data-action="end-day-reminder-toggle">'+
+    (reminderEnabled?'إيقاف تنبيه نهاية اليوم':'تفعيل تنبيه نهاية اليوم المجاني')+'</button>';
   if(firebaseUser){
     syncText='متصل كمستخدم: '+firebaseUser.email;
     if(cloudSyncStatus==='syncing')syncText+=' · جارٍ المزامنة';
@@ -673,6 +783,9 @@ function renderLanding(){
         '<span>'+((db.dailyEmps||[]).length)+' موظف</span>'+
       '</button>'+
     '</div>'+
+    '<div class="sync-card"><div><strong>تذكير التسجيلات الناقصة</strong>'+
+        '<div class="sub">يفحص الحضور والإنتاج واليومية الساعة ٩ مساءً، إذا كان التطبيق مفتوحًا أو عند فتحه بعد ذلك.</div></div>'+
+        '<div class="bar" style="margin-bottom:0">'+reminderButton+'</div></div>'+
     '<div class="sync-card"><div class="row"><div><strong>المزامنة السحابية</strong>'+
       '<div class="sub">'+esc(syncText)+'</div></div></div>'+
       '<div class="bar" style="margin-bottom:0">'+syncButton+'</div></div>';
@@ -1833,6 +1946,7 @@ app.addEventListener('click',event=>{
   if(!button)return;
   const action=button.dataset.action;
   const id=Number(button.dataset.id);
+  if(action==='end-day-reminder-toggle'){toggleEndDayReminder();return;}
   if(action==='cloud-sync-login'){loginFirebase();return;}
   if(action==='cloud-sync-now'){uploadFirebaseState();return;}
   if(action==='cloud-sync-logout'){
