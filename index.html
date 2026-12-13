@@ -418,6 +418,7 @@ function renderLanding(){
     '</div>';
 }
 function renderHome(filterText='',focusSearch=true){
+  activeSection='attendance';
   currentEmployeeId=null;
   const q = filterText.trim().toLowerCase();
   const list=db.emps
