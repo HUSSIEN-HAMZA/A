@@ -363,7 +363,7 @@ function scheduleFirebaseWrite(){
 function applyFirebaseState(remote){
   if(!remote||!remote.data)return;
   const remoteUpdated=Number(remote.updatedAt)||0;
-  if(remoteUpdated<=Number(db.updatedAt)||0)return;
+  if(remoteUpdated<=(Number(db.updatedAt)||0))return;
   db=normalizeData(remote.data);
   db.updatedAt=remoteUpdated;
   persist(true);
@@ -385,9 +385,9 @@ function subscribeFirebaseState(){
       if(snapshot.exists()){
         const remote=snapshot.data();
         const remoteUpdated=Number(remote.updatedAt)||0;
-        if(remoteUpdated>Number(db.updatedAt)||0){
+        if(remoteUpdated>(Number(db.updatedAt)||0)){
           applyFirebaseState(remote);
-        }else if(Number(db.updatedAt)||0>remoteUpdated){
+        }else if((Number(db.updatedAt)||0)>remoteUpdated){
           scheduleFirebaseWrite();
         }else{
           cloudSyncStatus='synced';
