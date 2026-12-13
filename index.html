@@ -512,6 +512,13 @@ async function initializeFirebaseSync(){
       renderLanding();
       if(user)subscribeFirebaseState();
     });
+    const refreshOnVisible=()=>{
+      if(document.visibilityState==='visible'&&firebaseUser&&firestoreDb){
+        subscribeFirebaseState();
+      }
+    };
+    document.addEventListener('visibilitychange',refreshOnVisible);
+    window.addEventListener('focus',refreshOnVisible);
   }catch(error){
     cloudSyncStatus='error';
   }
