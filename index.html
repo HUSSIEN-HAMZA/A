@@ -1100,6 +1100,10 @@ function showModal(title,body,submitLabel,onSubmit){
   const first=modalRoot.querySelector('input,textarea,select');
   if(first) first.focus();
 }
+function printReport(){
+  modalRoot.innerHTML='';
+  window.print();
+}
 function addEmployee(){
   showModal('إضافة موظف',
     '<label class="field"><span>اسم الموظف</span><input id="emp-name" maxlength="100" required></label>'+
@@ -1647,8 +1651,7 @@ function buildDailyReport(employeeId,start,end){
   });
   document.getElementById('print-report').innerHTML=html;
   showModal('تقرير يومية PDF',preview,'طباعة / حفظ PDF',()=>{
-    modalRoot.innerHTML='';
-    setTimeout(()=>window.print(),50);
+    printReport();
   });
 }
 function chooseDailyReport(employeeId){
@@ -1750,8 +1753,7 @@ function buildProductionReport(employeeId,start,end){
   });
   document.getElementById('print-report').innerHTML=html;
   showModal('تقرير إنتاج PDF',preview,'طباعة / حفظ PDF',()=>{
-    modalRoot.innerHTML='';
-    setTimeout(()=>window.print(),50);
+    printReport();
   });
 }
 function chooseReport(employeeId){
@@ -1794,8 +1796,7 @@ function buildReport(employeeId,start,end){
   });
   document.getElementById('print-report').innerHTML=html;
   showModal('تقرير PDF',preview,'طباعة / حفظ PDF',()=>{
-    modalRoot.innerHTML='';
-    setTimeout(()=>window.print(),50);
+    printReport();
   });
 }
 function clearAll(){
