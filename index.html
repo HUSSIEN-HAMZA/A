@@ -1101,8 +1101,31 @@ function showModal(title,body,submitLabel,onSubmit){
   if(first) first.focus();
 }
 function printReport(){
+  const report=document.getElementById('print-report').innerHTML;
   modalRoot.innerHTML='';
-  window.print();
+  const reportWindow=window.open('','_blank');
+  if(!reportWindow){
+    toast('اسمحي بفتح الصفحة الجديدة لعرض التقرير');
+    return;
+  }
+  reportWindow.document.open();
+  reportWindow.document.write('<!doctype html><html lang="ar" dir="rtl"><head>'+
+    '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
+    '<title>تقرير الموظفين</title><style>'+
+    'body{font-family:Arial,sans-serif;color:#111;background:#f3f5f7;margin:0;padding:16px}'+
+    '.toolbar{position:sticky;top:0;padding:10px;text-align:center;background:#fff;border-bottom:1px solid #ddd}'+
+    '.toolbar button{border:0;border-radius:10px;background:#087f72;color:#fff;padding:12px 20px;font-size:16px;font-weight:bold}'+
+    '.report{max-width:900px;margin:16px auto;padding:20px;background:#fff}'+
+    '.report h1{font-size:22px;margin:0 0 4px}.report-date{color:#555;font-size:12px;margin-bottom:18px}'+
+    'table{width:100%;border-collapse:collapse;margin:0 0 18px}'+
+    'th,td{border:1px solid #bbb;padding:7px 6px;text-align:center;font-size:12px}'+
+    'th{background:#edf3f1}.employee-title{font-size:17px;margin:16px 0 8px}'+
+    '.total{font-weight:bold;background:#f2f2f2}'+
+    '@media print{body{background:#fff;padding:0}.toolbar{display:none}.report{max-width:none;margin:0;padding:15px}'+
+    'th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}'+
+    '</style></head><body><div class="toolbar"><button type="button" onclick="window.print()">طباعة / حفظ PDF</button></div>'+
+    '<main class="report">'+report+'</main></body></html>');
+  reportWindow.document.close();
 }
 function addEmployee(){
   showModal('إضافة موظف',
