@@ -58,6 +58,12 @@ h2{font-size:17px;margin:24px 0 12px}
 .section-icon{width:48px;height:48px;border-radius:16px;background:linear-gradient(145deg,var(--accbg),#263b3b);
   color:var(--acc);display:grid;place-items:center;font-size:23px;font-weight:800;
   box-shadow:inset 0 0 0 1px #ffffff0b}
+.sync-card{margin-top:12px;padding:15px;border:1px solid var(--line);border-radius:18px;
+  background:linear-gradient(145deg,#20313c,var(--card));box-shadow:var(--sh)}
+.sync-card .row{justify-content:space-between}
+.sync-card strong{display:block;font-size:15px}
+.sync-card .sub{margin-top:3px}
+.sync-card .b{flex:none;min-height:44px;padding:9px 14px}
 .prod-row{display:grid;grid-template-columns:minmax(110px,1.6fr) 1fr 1fr;gap:8px;
   background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px;margin-bottom:9px}
 .prod-row input{width:100%;min-height:48px;border:1px solid var(--line);border-radius:11px;
@@ -171,8 +177,14 @@ hr{border:0;border-top:1px solid var(--line);margin:15px 0}
 <main id="app"><div class="empty">جاري فتح التطبيق…</div></main>
 <div id="modal-root"></div>
 <div id="print-report" class="print-report"></div>
-<script>
+<script type="module">
 'use strict';
+
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect,
+  getRedirectResult, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js';
+import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp }
+  from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js';
 
 const DB_NAME = 'employee_attendance_db';
 const DB_VERSION = 1;
@@ -191,6 +203,23 @@ let bulkSelectMode = false;
 let selectedEmployeeIds = new Set();
 let app = document.getElementById('app');
 let modalRoot = document.getElementById('modal-root');
+const FIREBASE_CONFIG={
+  apiKey:'AIzaSyAesKRohlsRAAQ2TIUTC8tsa3UO_J8DakU',
+  authDomain:'attendance-sync-58a44.firebaseapp.com',
+  projectId:'attendance-sync-58a44',
+  storageBucket:'attendance-sync-58a44.firebasestorage.app',
+  messagingSenderId:'121885250224',
+  appId:'1:121885250224:web:223689812b5b03b85be175',
+  measurementId:'G-JKC6LB214Z'
+};
+let firebaseApp=null;
+let firebaseAuth=null;
+let firestoreDb=null;
+let firebaseUser=null;
+let firebaseCloudUnsubscribe=null;
+let cloudInitialCheck=true;
+let cloudWriteTimer=null;
+let cloudSyncStatus='local';
 const GOOGLE_CLIENT_ID_KEY = 'attendance_google_client_id';
 const GOOGLE_BACKUP_TIME_KEY = 'attendance_google_backup_time';
 const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -283,21 +312,141 @@ function readStoredData(){
     req.onerror = ()=>reject(req.error);
   });
 }
-function persist(){
+function persist(skipCloud=false){
   if(!idb) return;
   try{
     if(currentEmployeeId){
       const active=getEmployee(currentEmployeeId);
       if(active)touchEmployee(active);
     }
+    if(!skipCloud){
+      db.updatedAt=Date.now();
+    }
     const tx = idb.transaction(STORE,'readwrite');
     tx.objectStore(STORE).put({key:RECORD_KEY,data:db});
     tx.onerror = ()=>toast('تعذر حفظ البيانات. صدّر نسخة احتياطية.');
+    if(!skipCloud)scheduleFirebaseWrite();
   }catch(e){ toast('تعذر حفظ البيانات. صدّر نسخة احتياطية.'); }
+}
+function firebaseStateRef(){
+  if(!firebaseUser||!firestoreDb)return null;
+  return doc(firestoreDb,'users',firebaseUser.uid,'app','state');
+}
+function rerenderActiveSection(){
+  if(activeSection==='production')renderProductionHome();
+  else if(activeSection==='daily')renderDailyHome();
+  else if(activeSection==='attendance')renderHome('',false);
+  else renderLanding();
+}
+async function uploadFirebaseState(){
+  if(!firebaseUser||!firestoreDb)return;
+  const ref=firebaseStateRef();
+  if(!ref)return;
+  if(!db.updatedAt)db.updatedAt=Date.now();
+  cloudSyncStatus='syncing';
+  rerenderActiveSection();
+  try{
+    await setDoc(ref,{updatedAt:db.updatedAt,data:db},{merge:false});
+    cloudSyncStatus='synced';
+  }catch(error){
+    cloudSyncStatus='error';
+    toast(error.message||'تعذرت المزامنة السحابية');
+  }
+  rerenderActiveSection();
+}
+function scheduleFirebaseWrite(){
+  if(!firebaseUser||!firestoreDb)return;
+  if(cloudWriteTimer)clearTimeout(cloudWriteTimer);
+  cloudSyncStatus='syncing';
+  cloudWriteTimer=setTimeout(()=>uploadFirebaseState(),700);
+}
+function applyFirebaseState(remote){
+  if(!remote||!remote.data)return;
+  const remoteUpdated=Number(remote.updatedAt)||0;
+  if(remoteUpdated<=Number(db.updatedAt)||0)return;
+  db=normalizeData(remote.data);
+  db.updatedAt=remoteUpdated;
+  persist(true);
+  cloudSyncStatus='synced';
+  rerenderActiveSection();
+  toast('تمت مزامنة البيانات من حسابك');
+}
+function subscribeFirebaseState(){
+  if(firebaseCloudUnsubscribe){
+    firebaseCloudUnsubscribe();
+    firebaseCloudUnsubscribe=null;
+  }
+  cloudInitialCheck=true;
+  const ref=firebaseStateRef();
+  if(!ref)return;
+  firebaseCloudUnsubscribe=onSnapshot(ref,snapshot=>{
+    if(cloudInitialCheck){
+      cloudInitialCheck=false;
+      if(snapshot.exists()){
+        const remote=snapshot.data();
+        const remoteUpdated=Number(remote.updatedAt)||0;
+        if(remoteUpdated>Number(db.updatedAt)||0){
+          applyFirebaseState(remote);
+        }else if(Number(db.updatedAt)||0>remoteUpdated){
+          scheduleFirebaseWrite();
+        }else{
+          cloudSyncStatus='synced';
+          rerenderActiveSection();
+        }
+      }else{
+        scheduleFirebaseWrite();
+      }
+      return;
+    }
+    if(snapshot.exists())applyFirebaseState(snapshot.data());
+  },error=>{
+    cloudSyncStatus='error';
+    toast(error.message||'تعذر استقبال المزامنة السحابية');
+  });
+}
+async function loginFirebase(){
+  if(!firebaseAuth)return;
+  try{
+    const provider=new GoogleAuthProvider();
+    await signInWithPopup(firebaseAuth,provider);
+  }catch(error){
+    if(error.code==='auth/popup-blocked'||error.code==='auth/popup-closed-by-user'){
+      const provider=new GoogleAuthProvider();
+      await signInWithRedirect(firebaseAuth,provider);
+    }else{
+      toast(error.message||'تعذر تسجيل الدخول إلى Firebase');
+    }
+  }
+}
+async function initializeFirebaseSync(){
+  try{
+    firebaseApp=initializeApp(FIREBASE_CONFIG);
+    firebaseAuth=getAuth(firebaseApp);
+    firestoreDb=getFirestore(firebaseApp);
+    try{await getRedirectResult(firebaseAuth);}catch(error){}
+    onAuthStateChanged(firebaseAuth,user=>{
+      firebaseUser=user;
+      cloudInitialCheck=true;
+      if(!user){
+        if(firebaseCloudUnsubscribe){
+          firebaseCloudUnsubscribe();
+          firebaseCloudUnsubscribe=null;
+        }
+        cloudSyncStatus='local';
+      }else{
+        cloudSyncStatus='syncing';
+      }
+      renderLanding();
+      if(user)subscribeFirebaseState();
+    });
+  }catch(error){
+    cloudSyncStatus='error';
+  }
 }
 function normalizeData(value){
   if(!value || !Array.isArray(value.emps)) throw new Error('الملف لا يحتوي على بيانات موظفين صالحة');
   const normalized = {
+    updatedAt:Number(value.updatedAt)||0,
     emps: value.emps.map((e,i)=>({
       id: Number(e.id) || i+1,
       name: String(e.name || 'موظف').trim(),
@@ -363,6 +512,7 @@ async function initialize(){
     }catch(e){}
     renderLanding();
     startGoogleBackupScheduler();
+    initializeFirebaseSync();
   }catch(e){
     app.innerHTML = '<div class="day"><h1>تعذر تشغيل التخزين</h1><p class="sub">'+
       esc(e.message || 'المتصفح لا يدعم IndexedDB')+
@@ -418,6 +568,16 @@ function renderLanding(){
   productionEmployeeId=null;
   const d=new Date();
   const dateLabel=d.toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long'});
+  let syncText='غير متصل بالمزامنة';
+  let syncButton='<button class="b" data-action="cloud-sync-login">تسجيل الدخول والمزامنة</button>';
+  if(firebaseUser){
+    syncText='متصل كمستخدم: '+firebaseUser.email;
+    if(cloudSyncStatus==='syncing')syncText+=' · جارٍ المزامنة';
+    if(cloudSyncStatus==='synced')syncText+=' · تم التحديث';
+    if(cloudSyncStatus==='error')syncText+=' · حدثت مشكلة';
+    syncButton='<button class="b ghost" data-action="cloud-sync-now">مزامنة الآن</button>'+
+      '<button class="b danger" data-action="cloud-sync-logout">تسجيل الخروج</button>';
+  }
   app.innerHTML='<div class="home-head"><small>'+esc(dateLabel)+'</small><strong>نظام الإدارة</strong></div>'+
     '<div class="section-grid">'+
       '<button class="section-card" data-action="open-attendance">'+
@@ -432,7 +592,10 @@ function renderLanding(){
         '<div class="section-icon">◷</div><b>يومية</b>'+
         '<span>'+((db.dailyEmps||[]).length)+' موظف</span>'+
       '</button>'+
-    '</div>';
+    '</div>'+
+    '<div class="sync-card"><div class="row"><div><strong>المزامنة السحابية</strong>'+
+      '<div class="sub">'+esc(syncText)+'</div></div></div>'+
+      '<div class="bar" style="margin-bottom:0">'+syncButton+'</div></div>';
 }
 function renderHome(filterText='',focusSearch=true){
   activeSection='attendance';
@@ -1565,6 +1728,14 @@ app.addEventListener('click',event=>{
   if(!button)return;
   const action=button.dataset.action;
   const id=Number(button.dataset.id);
+  if(action==='cloud-sync-login'){loginFirebase();return;}
+  if(action==='cloud-sync-now'){uploadFirebaseState();return;}
+  if(action==='cloud-sync-logout'){
+    if(firebaseAuth){
+      signOut(firebaseAuth).then(()=>toast('تم تسجيل الخروج من المزامنة'));
+    }
+    return;
+  }
   if(action==='open-landing'){renderLanding();return;}
   if(action==='open-attendance'){renderHome();return;}
   if(action==='open-production'){renderProductionHome();return;}
