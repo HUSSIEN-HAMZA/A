@@ -332,6 +332,12 @@ function firebaseStateRef(){
   if(!firebaseUser||!firestoreDb)return null;
   return doc(firestoreDb,'users',firebaseUser.uid,'app','state');
 }
+function hasMeaningfulData(value){
+  if(!value)return false;
+  return (Array.isArray(value.emps)&&value.emps.length>0)||
+    (Array.isArray(value.prodEmps)&&value.prodEmps.length>0)||
+    (Array.isArray(value.dailyEmps)&&value.dailyEmps.length>0);
+}
 function rerenderActiveSection(){
   if(activeSection==='production')renderProductionHome();
   else if(activeSection==='daily')renderDailyHome();
@@ -362,6 +368,10 @@ function scheduleFirebaseWrite(){
 }
 function applyFirebaseState(remote){
   if(!remote||!remote.data)return;
+  if(!hasMeaningfulData(remote.data)&&hasMeaningfulData(db)){
+    scheduleFirebaseWrite();
+    return;
+  }
   const remoteUpdated=Number(remote.updatedAt)||0;
   if(remoteUpdated<=(Number(db.updatedAt)||0))return;
   db=normalizeData(remote.data);
@@ -385,6 +395,10 @@ function subscribeFirebaseState(){
       if(snapshot.exists()){
         const remote=snapshot.data();
         const remoteUpdated=Number(remote.updatedAt)||0;
+        if(!hasMeaningfulData(remote.data)&&hasMeaningfulData(db)){
+          scheduleFirebaseWrite();
+          return;
+        }
         if(remoteUpdated>(Number(db.updatedAt)||0)){
           applyFirebaseState(remote);
         }else if((Number(db.updatedAt)||0)>remoteUpdated){
