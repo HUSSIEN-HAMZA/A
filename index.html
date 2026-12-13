@@ -381,7 +381,7 @@ function scheduleFirebaseWrite(){
   cloudSyncStatus='syncing';
   cloudWriteTimer=setTimeout(()=>uploadFirebaseState(),700);
 }
-function applyFirebaseState(remote){
+function applyFirebaseState(remote,force=false){
   if(!remote||!remote.data)return;
   const remoteUpdated=firebaseUpdatedMillis(remote.updatedAt);
   if(remoteUpdated<=0)return;
@@ -400,7 +400,7 @@ function applyFirebaseState(remote){
     scheduleFirebaseWrite();
     return;
   }
-  if(remoteUpdated<=(Number(db.updatedAt)||0))return;
+  if(!force&&remoteUpdated<=(Number(db.updatedAt)||0))return;
   firebaseRemoteUpdatedAt=remoteUpdated;
   db=normalizeData(remote.data);
   db.updatedAt=remoteUpdated;
@@ -434,6 +434,10 @@ function subscribeFirebaseState(){
           return;
         }
         firebaseRemoteUpdatedAt=remoteUpdated;
+        if(!hasMeaningfulData(db)&&hasMeaningfulData(remote.data)){
+          applyFirebaseState(remote,true);
+          return;
+        }
         if(!hasMeaningfulData(remote.data)&&hasMeaningfulData(db)&&remote.cleared!==true){
           scheduleFirebaseWrite();
           return;
