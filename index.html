@@ -220,6 +220,8 @@ let firebaseCloudUnsubscribe=null;
 let cloudInitialCheck=true;
 let cloudWriteTimer=null;
 let cloudSyncStatus='local';
+let firebaseClearPending=false;
+let firebaseRemoteUpdatedAt=0;
 const GOOGLE_CLIENT_ID_KEY = 'attendance_google_client_id';
 const GOOGLE_BACKUP_TIME_KEY = 'attendance_google_backup_time';
 const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -338,6 +340,14 @@ function hasMeaningfulData(value){
     (Array.isArray(value.prodEmps)&&value.prodEmps.length>0)||
     (Array.isArray(value.dailyEmps)&&value.dailyEmps.length>0);
 }
+function firebaseUpdatedMillis(value){
+  if(typeof value==='number')return value;
+  if(value&&typeof value.toMillis==='function'){
+    try{return value.toMillis();}catch(e){return 0;}
+  }
+  if(value&&typeof value.seconds==='number')return value.seconds*1000;
+  return 0;
+}
 function rerenderActiveSection(){
   if(activeSection==='production')renderProductionHome();
   else if(activeSection==='daily')renderDailyHome();
@@ -348,11 +358,16 @@ async function uploadFirebaseState(){
   if(!firebaseUser||!firestoreDb)return;
   const ref=firebaseStateRef();
   if(!ref)return;
-  if(!db.updatedAt)db.updatedAt=Date.now();
+  db.updatedAt=Math.max(Date.now(),firebaseRemoteUpdatedAt+1);
   cloudSyncStatus='syncing';
   rerenderActiveSection();
   try{
-    await setDoc(ref,{updatedAt:db.updatedAt,data:db},{merge:false});
+    await setDoc(ref,{
+      updatedAt:serverTimestamp(),
+      cleared:firebaseClearPending&&!hasMeaningfulData(db),
+      data:{...db,updatedAt:db.updatedAt}
+    },{merge:false});
+    if(firebaseClearPending&&!hasMeaningfulData(db))firebaseClearPending=false;
     cloudSyncStatus='synced';
   }catch(error){
     cloudSyncStatus='error';
@@ -368,14 +383,28 @@ function scheduleFirebaseWrite(){
 }
 function applyFirebaseState(remote){
   if(!remote||!remote.data)return;
-  if(!hasMeaningfulData(remote.data)&&hasMeaningfulData(db)){
+  const remoteUpdated=firebaseUpdatedMillis(remote.updatedAt);
+  if(remoteUpdated<=0)return;
+  if(remote.cleared===true&&!hasMeaningfulData(remote.data)){
+    firebaseRemoteUpdatedAt=remoteUpdated;
+    db=normalizeData(remote.data);
+    db.updatedAt=remoteUpdated;
+    firebaseClearPending=false;
+    persist(true);
+    cloudSyncStatus='synced';
+    rerenderActiveSection();
+    toast('تمت مزامنة مسح البيانات من حسابك');
+    return;
+  }
+  if(!hasMeaningfulData(remote.data)&&hasMeaningfulData(db)&&remote.cleared!==true){
     scheduleFirebaseWrite();
     return;
   }
-  const remoteUpdated=Number(remote.updatedAt)||0;
   if(remoteUpdated<=(Number(db.updatedAt)||0))return;
+  firebaseRemoteUpdatedAt=remoteUpdated;
   db=normalizeData(remote.data);
   db.updatedAt=remoteUpdated;
+  if(remote.cleared===true)firebaseClearPending=false;
   persist(true);
   cloudSyncStatus='synced';
   rerenderActiveSection();
@@ -394,8 +423,18 @@ function subscribeFirebaseState(){
       cloudInitialCheck=false;
       if(snapshot.exists()){
         const remote=snapshot.data();
-        const remoteUpdated=Number(remote.updatedAt)||0;
-        if(!hasMeaningfulData(remote.data)&&hasMeaningfulData(db)){
+        const remoteUpdated=firebaseUpdatedMillis(remote.updatedAt);
+        if(remote.cleared===true&&!hasMeaningfulData(remote.data)){
+          applyFirebaseState(remote);
+          return;
+        }
+        if(remoteUpdated<=0){
+          cloudSyncStatus='syncing';
+          rerenderActiveSection();
+          return;
+        }
+        firebaseRemoteUpdatedAt=remoteUpdated;
+        if(!hasMeaningfulData(remote.data)&&hasMeaningfulData(db)&&remote.cleared!==true){
           scheduleFirebaseWrite();
           return;
         }
@@ -1735,6 +1774,7 @@ function buildReport(employeeId,start,end){
 function clearAll(){
   if(!confirm('مسح جميع الموظفين والسجلات نهائيًا من هذا المتصفح؟ صدّر نسخة احتياطية أولًا إن احتجت بياناتك.'))return;
   if(!confirm('تأكيد أخير: لا يمكن التراجع عن المسح.'))return;
+  firebaseClearPending=true;
   db={emps:[],next:1,prodEmps:[],prodNext:1,dailyEmps:[],dailyNext:1};persist();renderLanding();toast('تم مسح البيانات');
 }
 app.addEventListener('click',event=>{
