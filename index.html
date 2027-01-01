@@ -23,10 +23,10 @@ body{margin:0;min-height:100vh;background:
   radial-gradient(700px 500px at -15% 35%,#263b5629,transparent 68%),var(--bg);
   color:var(--ink);font:16px/1.6 Cairo,system-ui,sans-serif}
 main{max-width:720px;margin:0 auto;padding:24px 18px calc(56px + env(safe-area-inset-bottom))}
-main.page-enter{animation:pageEnter .28s cubic-bezier(.22,.75,.25,1)}
+main.page-enter{animation:pageEnter .36s cubic-bezier(.25,.46,.45,.94)}
 @keyframes pageEnter{
-  from{opacity:.45;transform:translateY(8px) scale(.992)}
-  to{opacity:1;transform:translateY(0) scale(1)}
+  from{opacity:.72;transform:translateX(16px)}
+  to{opacity:1;transform:translateX(0)}
 }
 h1{font-size:clamp(24px,5vw,30px);letter-spacing:-.5px;margin:12px 0 20px;font-weight:800}
 h2{font-size:18px;margin:26px 0 13px;font-weight:800}
@@ -208,10 +208,10 @@ textarea{resize:vertical}
   border-radius:15px;background:#121e2a;color:var(--ink);margin:0 0 15px;min-height:50px;box-shadow:var(--sh)}
 .modal-back{position:fixed;inset:0;background:#050a10b8;z-index:5;display:grid;
   place-items:center;padding:16px;backdrop-filter:blur(5px)}
-.modal-back{animation:modalBackdropIn .18s ease-out}
-.modal{animation:modalEnter .24s cubic-bezier(.22,.75,.25,1)}
+.modal-back{animation:modalBackdropIn .22s cubic-bezier(.25,.46,.45,.94)}
+.modal{animation:modalEnter .36s cubic-bezier(.32,.72,.32,1)}
 @keyframes modalBackdropIn{from{opacity:0}to{opacity:1}}
-@keyframes modalEnter{from{opacity:.35;transform:translateY(18px) scale(.965)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes modalEnter{from{opacity:0;transform:translateY(24px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
 .modal{background:linear-gradient(145deg,#192735,#111b26);border:1px solid #ffffff1b;border-radius:25px;
   width:min(100%,540px);max-height:90vh;overflow:auto;padding:22px;box-shadow:0 25px 75px #0008}
 .modal h2{margin:0 0 12px;font-size:21px}
@@ -220,8 +220,8 @@ textarea{resize:vertical}
   background:linear-gradient(145deg,#1c3440,#152631);color:#F4FAF8;
   border:1px solid #ffffff18;border-radius:14px;padding:8px 12px;
   box-shadow:0 8px 22px #0007;text-align:center;font-size:13px;line-height:1.45;
-  font-weight:700;pointer-events:none;animation:toastIn .18s ease-out}
-@keyframes toastIn{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
+  font-weight:700;pointer-events:none;animation:toastIn .28s cubic-bezier(.32,.72,.32,1)}
+@keyframes toastIn{from{opacity:0;transform:translate(-50%,10px) scale(.98)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
 details.day summary{cursor:pointer;font-weight:700}
 .note{padding:12px 14px;border-radius:14px;background:var(--accbg);color:var(--ink);font-size:13px;margin-bottom:14px}
 hr{border:0;border-top:1px solid var(--line);margin:15px 0}
@@ -2873,9 +2873,19 @@ app.addEventListener('touchend',event=>{
   const card=employeeSwipeStart.card;
   const point=event.changedTouches[0];
   const dx=point.clientX-employeeSwipeStart.x;
-  card.style.transition='';
-  card.style.transform='';
+  card.style.transition='transform .32s cubic-bezier(.32,.72,.32,1), box-shadow .32s cubic-bezier(.32,.72,.32,1)';
+  if(Math.abs(dx)>=70){
+    card.style.transform=dx>0?'translateX(18px) scale(.992)':'translateX(-18px) scale(.992)';
+  }else{
+    card.style.transform='translateX(0) scale(1)';
+  }
   card.classList.remove('swipe-select','swipe-open');
+  setTimeout(()=>{
+    if(card.isConnected){
+      card.style.transform='translateX(0) scale(1)';
+      setTimeout(()=>{if(card.isConnected)card.style.transition='';},320);
+    }
+  },180);
   if(Math.abs(dx)>=70){
     employeeSwipeHandledUntil=Date.now()+500;
     const id=Number(card.dataset.id);
