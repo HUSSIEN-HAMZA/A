@@ -612,6 +612,7 @@ function applyFirebaseState(remote,force=false){
   if(!remote||!remote.data)return;
   const remoteUpdated=firebaseUpdatedMillis(remote.updatedAt);
   if(remoteUpdated<=0)return;
+  const localOverEmployees=Array.isArray(db.overEmps)?JSON.parse(JSON.stringify(db.overEmps)):[];
   if(remote.cleared===true&&!hasMeaningfulData(remote.data)){
     firebaseRemoteUpdatedAt=remoteUpdated;
     db=normalizeData(remote.data);
@@ -629,7 +630,13 @@ function applyFirebaseState(remote,force=false){
   }
   if(!force&&remoteUpdated<=(Number(db.updatedAt)||0))return;
   firebaseRemoteUpdatedAt=remoteUpdated;
-  db=normalizeData(remote.data);
+  const normalized=normalizeData(remote.data);
+  if(!Array.isArray(remote.data.overEmps)&&localOverEmployees.length){
+    normalized.overEmps=localOverEmployees;
+    normalized.overNext=Math.max(Number(normalized.overNext)||1,
+      ...localOverEmployees.map(e=>(Number(e.id)||0)+1),1);
+  }
+  db=normalized;
   db.updatedAt=remoteUpdated;
   if(remote.cleared===true)firebaseClearPending=false;
   persist(true);
