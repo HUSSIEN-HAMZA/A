@@ -949,10 +949,7 @@ function renderHome(filterText='',focusSearch=true){
   app.innerHTML=html;
   const search=document.getElementById('search');
   search.addEventListener('input',()=>renderHome(search.value));
-  if(focusSearch){
-    search.focus();
-    search.setSelectionRange(search.value.length,search.value.length);
-  }
+  if(focusSearch&&filterText) search.setSelectionRange(search.value.length,search.value.length);
 }
 function ensureProductionData(){
   if(!Array.isArray(db.prodEmps))db.prodEmps=[];
@@ -1048,13 +1045,12 @@ function renderDailyHome(filterText=''){
   app.innerHTML=html;
   const search=document.getElementById('daily-search');
   search.addEventListener('input',()=>renderDailyHome(search.value));
-  search.focus();
-  search.setSelectionRange(search.value.length,search.value.length);
+  if(filterText) search.setSelectionRange(search.value.length,search.value.length);
 }
 function addDailyEmployee(){
   showModal('إضافة موظف يومية',
     '<label class="field"><span>اسم الموظف</span><input id="daily-name" maxlength="100"></label>'+
-    '<label class="field"><span>اليومية بالجنيه</span><input id="daily-rate" type="number" min="0" step="0.01" inputmode="decimal" value="0"></label>',
+    '<label class="field"><span>قبض اليومية كاملًا بالجنيه</span><input id="daily-rate" type="number" min="0" step="0.01" inputmode="decimal" value="0"></label>',
     'إضافة',()=>{
       const name=document.getElementById('daily-name').value.trim();
       const dailyRate=Math.max(0,Number(document.getElementById('daily-rate').value)||0);
@@ -1139,7 +1135,7 @@ function renderDailyDetail(id){
     '<div class="sum"><div><b>'+dailyReportText(minutes)+'</b><span>الإجمالي</span></div>'+
     '<div><b>'+money(advances)+'</b><span>السلف الحالي</span></div>'+
     '<div><b>'+money(net)+'</b><span>صافي القبض الحالي</span></div></div>'+
-    '<div class="sub">اليومية: '+money(rate)+' · الحساب = الساعات ÷ 8 × اليومية - السلف</div>'+
+    '<div class="sub">قبض اليومية الكامل: '+money(rate)+' · الحساب = الساعات ÷ 8 × قبض اليوم - السلف</div>'+
     '<div class="bar"><button class="b" data-action="add-daily-record">+ تسجيل يوم ٨–٥</button>'+
     '<button class="b alt" data-action="add-daily-advance">سلفة</button></div>'+
     '<div class="bar"><button class="b ghost" data-action="daily-pdf-one">تقرير PDF</button>'+
@@ -1161,7 +1157,8 @@ function editDailyEmployee(){
   const e=getDailyEmployee(dailyEmployeeId);if(!e)return;
   showModal('تعديل موظف اليومية',
     '<label class="field"><span>اسم الموظف</span><input id="daily-name" value="'+esc(e.name)+'"></label>'+
-    '<label class="field"><span>اليومية بالجنيه</span><input id="daily-rate" type="number" min="0" step="0.01" inputmode="decimal" value="'+(Number(e.dailyRate)||0)+'"></label>',
+    '<label class="field"><span>قبض اليومية كاملًا بالجنيه</span><input id="daily-rate" type="number" min="0" step="0.01" inputmode="decimal" value="'+(Number(e.dailyRate)||0)+'"></label>'+
+    '<div class="sub">يُحسب تلقائيًا: قبض اليوم الكامل × عدد الساعات ÷ 8 − السلف.</div>',
     'حفظ',()=>{
       const name=document.getElementById('daily-name').value.trim();
       if(!name){toast('اكتب اسم الموظف');return;}
@@ -1192,8 +1189,7 @@ function renderProductionHome(filterText=''){
   app.innerHTML=html;
   const search=document.getElementById('production-search');
   search.addEventListener('input',()=>renderProductionHome(search.value));
-  search.focus();
-  search.setSelectionRange(search.value.length,search.value.length);
+  if(filterText) search.setSelectionRange(search.value.length,search.value.length);
 }
 function addProductionEmployee(){
   showModal('إضافة موظف إنتاج',
@@ -1410,8 +1406,7 @@ function printReport(){
   reportWindow.addEventListener('load',()=>{},{once:true});
   reportWindow.document.getElementById('export-pdf').onclick=()=>reportWindow.print();
   reportWindow.document.getElementById('report-back').onclick=()=>{
-    if(reportWindow.history.length>1)reportWindow.history.back();
-    else reportWindow.close();
+    reportWindow.location.replace(location.href);
   };
   let reportTouchStart=null;
   reportWindow.document.addEventListener('touchstart',(event)=>{
@@ -1422,8 +1417,7 @@ function printReport(){
     if(!reportTouchStart)return;
     const point=event.changedTouches[0];
     if(point && reportTouchStart.clientX-point.clientX>70){
-      if(reportWindow.history.length>1)reportWindow.history.back();
-      else reportWindow.close();
+      reportWindow.location.replace(location.href);
     }
     reportTouchStart=null;
   },{passive:true});
@@ -2027,7 +2021,7 @@ function buildDailyReport(employeeId,start,end){
       '<tr class="total"><td colspan="3">الصافي التقديري</td><td>'+money(net)+' جنيه</td></tr></tbody></table>';
     html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+table;
     preview+='<div class="day"><div class="dayhead"><span>'+esc(e.name)+'</span><span class="pill in">'+dailyReportText(minutes)+'</span></div>'+
-      '<div class="sub">اليومية: '+money(e.dailyRate||0)+' · السلف: '+money(advances)+' · الصافي: '+money(net)+' جنيه</div></div>';
+      '<div class="sub">قبض اليومية الكامل: '+money(e.dailyRate||0)+' · السلف: '+money(advances)+' · الصافي: '+money(net)+' جنيه</div></div>';
   });
   document.getElementById('print-report').innerHTML=html;
   showModal('تقرير يومية PDF',preview,'تصدير PDF',()=>{
