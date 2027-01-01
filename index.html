@@ -716,6 +716,7 @@ function mergeDailyProductionAndManufacturing(localData,remoteData){
         const paymentMap=new Map((existing.payments||[]).map(payment=>[String(payment.id)+'|'+String(payment.date),payment]));
         (customer.payments||[]).forEach(payment=>paymentMap.set(String(payment.id)+'|'+String(payment.date),payment));
         existing.payments=[...paymentMap.values()];
+        existing.hist=[...new Map([...(existing.hist||[]),...(customer.hist||[])].map(period=>[String(period.id),period])).values()];
       }else{
         customerMap.set(name,{...JSON.parse(JSON.stringify(customer)),records:JSON.parse(JSON.stringify(customer.records||[]))});
       }
@@ -901,6 +902,7 @@ function normalizeManufacturingGroup(group){
   const customers=group.customers.map((customer,i)=>({
     id:Number(customer.id)||i+1,
     name:String(customer.name||'عميل').trim(),
+    hist:Array.isArray(customer.hist)?customer.hist:[],
     payments:Array.isArray(customer.payments)?customer.payments.map((payment,j)=>({
       id:Number(payment.id)||j+1,
       date:payment.date||dayKey(new Date()),
@@ -1404,9 +1406,29 @@ function settleManufacturingCustomer(customer){
   (customer.payments||[]).forEach(payment=>{
     if(!payment.p)payment.p=periodId;
   });
+  customer.hist=Array.isArray(customer.hist)?customer.hist:[];
+  customer.hist.push({id:periodId,at:periodId,total,paid,net});
   persist();
   renderManufacturingCustomerDetail(customer.id);
   toast('تم تسجيل القبض وإغلاق رصيد العميل');
+}
+function reopenManufacturingCustomer(customer){
+  if(!confirm('إعادة فتح آخر فترة قبض لهذا العميل؟ ستعود السجلات والمدفوعات السابقة إلى حالة غير مسوّاة.'))return;
+  customer.hist=Array.isArray(customer.hist)?customer.hist:[];
+  if(!customer.hist.length){toast('لا توجد فترة قبض سابقة لإعادة فتحها');return;}
+  const period=customer.hist[customer.hist.length-1];
+  const periodId=String(period.id);
+  let restored=0;
+  (customer.records||[]).forEach(record=>{
+    if(String(record.p||'')===periodId){delete record.p;restored++;}
+  });
+  (customer.payments||[]).forEach(payment=>{
+    if(String(payment.p||'')===periodId){delete payment.p;restored++;}
+  });
+  customer.hist.pop();
+  persist();
+  renderManufacturingCustomerDetail(customer.id);
+  toast(restored?'تمت إعادة فتح الفترة ورجوع '+restored+' سجلًا':'تمت إعادة فتح آخر فترة');
 }
 function buildManufacturingCustomerReport(customer){
   if(!customer)return;
@@ -1653,6 +1675,7 @@ function renderManufacturingCustomerDetail(id){
     '<button class="b alt" data-action="add-manufacturing-payment">تسجيل مبلغ</button></div>'+
     '<div class="bar"><button class="b ghost" data-action="manufacturing-customer-pdf">تقرير PDF</button>'+
     '<button class="b" data-action="settle-manufacturing-customer" '+(net<=0?'disabled':'')+'>تم القبض</button></div>';
+  if((customer.hist||[]).length)html+='<div class="bar"><button class="b ghost" data-action="reopen-manufacturing-period">إعادة فتح آخر فترة قبض</button></div>';
   if(!(customer.records||[]).filter(record=>!record.p).length)html+='<div class="empty">لا توجد سجلات مصنعية للعميل</div>';
   (customer.records||[]).filter(record=>!record.p).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(record=>{
     const dozenText=Number(record.dozenCount).toLocaleString('ar-EG',{maximumFractionDigits:3});
@@ -1980,7 +2003,8 @@ function renderOverDetail(id){
     '<div class="bar"><button class="b ghost" data-action="edit-over-employee">تعديل الاسم / القبض</button>'+
     '<button class="b ghost" data-action="over-pdf-one">تقرير PDF</button></div>'+
     '<div class="bar">'+
-    '<button class="b" data-action="settle-over">تم القبض الأسبوعي</button></div>';
+    '<button class="b" data-action="settle-over">تم القبض الأسبوعي</button></div>'+
+    ((e.hist||[]).length?'<div class="bar"><button class="b ghost" data-action="reopen-over-period">إعادة فتح آخر فترة</button></div>':'');
   const keys=Object.keys(e.days||{}).filter(k=>!e.days[k].p&&(k.slice(0,10)>= (e.periodStart||currentWeekStart()))).sort().reverse();
   if(!keys.length)html+='<div class="empty">لا توجد ساعات مسجلة للفترة</div>';
   keys.forEach(k=>{
@@ -2202,7 +2226,8 @@ function renderDailyDetail(id){
     '<div class="bar"><button class="b" data-action="add-daily-record">+ تسجيل يوم ٨–٥</button>'+
     '<button class="b alt" data-action="add-daily-advance">سلفة</button></div>'+
     '<div class="bar"><button class="b ghost" data-action="daily-pdf-one">تقرير PDF</button>'+
-    '<button class="b" data-action="daily-settle">تم القبض</button></div>';
+    '<button class="b" data-action="daily-settle">تم القبض</button></div>'+
+    ((e.hist||[]).length?'<div class="bar"><button class="b ghost" data-action="reopen-daily-period">إعادة فتح آخر فترة</button></div>':'');
   const keys=Object.keys(e.days||{}).filter(k=>!e.days[k].p&&k.slice(0,10)>= (e.periodStart||defaultStart())).sort().reverse();
   if(!keys.length)html+='<div class="empty">لا توجد أيام مسجلة</div>';
   keys.forEach(k=>{
@@ -2405,7 +2430,8 @@ function renderProductionDetail(id){
     '<button class="b alt" data-action="add-production-advance">سلفة</button></div>'+
     '<div class="bar">'+
     '<button class="b ghost" data-action="production-pdf-one">تقرير PDF</button>'+
-    '<button class="b" data-action="production-settle">تم القبض</button></div>';
+    '<button class="b" data-action="production-settle">تم القبض</button></div>'+
+    ((e.hist||[]).length?'<div class="bar"><button class="b ghost" data-action="reopen-production-period">إعادة فتح آخر فترة</button></div>':'');
   if(!(e.items||[]).length)html+='<div class="empty">لا توجد سجلات إنتاج</div>';
   (e.items||[]).filter(r=>!r.p).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(record=>{
     const d=dateFromKey(record.date);
@@ -2465,6 +2491,7 @@ function renderDetail(id){
     '<button class="b ghost" data-action="edit-employee">تعديل الموظف</button>'+
     '<button class="b primary" data-action="settle">تم القبض – إغلاق الفترة</button>'+
     '<button class="b ghost primary" data-action="pdf-one">تقرير PDF للموظف</button>'+
+    ((e.hist||[]).length?'<button class="b ghost" data-action="reopen-attendance-period">إعادة فتح آخر فترة</button>':'')+
     '</div>'+
     '<h2>أيام الفترة الحالية</h2>';
   const keys=activeEntries(e).sort().reverse();
@@ -2684,6 +2711,67 @@ function editDay(key){ dayForm(key); }
 function deleteDay(key){
   const e=getEmployee(currentEmployeeId);if(!e || !confirm('متأكد إنك عايز تحذف سجل اليوم؟'))return;
   delete e.days[key];persist();renderDetail(e.id);toast('تم حذف اليوم');
+}
+function reopenAttendancePeriod(e){
+  if(!confirm('إعادة فتح آخر فترة حضور؟ ستعود الأيام والسلف المقفلة إلى الفترة الحالية.'))return;
+  if(!(e.hist||[]).length){toast('لا توجد فترة قبض سابقة لإعادة فتحها');return;}
+  const period=(e.hist||[])[e.hist.length-1];
+  const periodId=String(period.id);
+  let restored=0;
+  Object.keys(e.days||{}).forEach(key=>{
+    if(String(e.days[key].p||'')===periodId){delete e.days[key].p;restored++;}
+  });
+  e.hist.pop();
+  const activeKeys=activeEntries(e).sort();
+  e.periodStart=activeKeys.length?String(activeKeys[0]).slice(0,10):(e.periodStart||defaultStart());
+  touchEmployee(e);
+  persist();
+  renderDetail(e.id);
+  toast(restored?'تمت إعادة فتح الفترة ورجوع '+restored+' سجلًا':'تمت إعادة فتح آخر فترة');
+}
+function reopenOverPeriod(e){
+  if(!confirm('إعادة فتح آخر فترة يومية أوفر؟ ستعود الساعات والسلف إلى الفترة الحالية.'))return;
+  if(!(e.hist||[]).length){toast('لا توجد فترة قبض سابقة لإعادة فتحها');return;}
+  const period=e.hist[e.hist.length-1],periodId=String(period.id);
+  Object.keys(e.days||{}).forEach(key=>{
+    if(String(e.days[key].p||'')===periodId)delete e.days[key].p;
+  });
+  (e.advances||[]).forEach(advance=>{
+    if(String(advance.p||'')===periodId)delete advance.p;
+  });
+  e.hist.pop();
+  const dates=Object.keys(e.days||{}).filter(key=>!e.days[key].p).map(key=>key.slice(0,10)).sort();
+  e.periodStart=dates[0]||(e.periodStart||currentWeekStart());
+  persist();renderOverDetail(e.id);toast('تمت إعادة فتح آخر فترة يومية أوفر');
+}
+function reopenDailyPeriod(e){
+  if(!confirm('إعادة فتح آخر فترة يومية؟ ستعود الأيام والسلف إلى الفترة الحالية.'))return;
+  if(!(e.hist||[]).length){toast('لا توجد فترة قبض سابقة لإعادة فتحها');return;}
+  const period=e.hist[e.hist.length-1],periodId=String(period.id);
+  Object.keys(e.days||{}).forEach(key=>{
+    if(String(e.days[key].p||'')===periodId)delete e.days[key].p;
+  });
+  (e.advances||[]).forEach(advance=>{
+    if(String(advance.p||'')===periodId)delete advance.p;
+  });
+  e.hist.pop();
+  const dates=Object.keys(e.days||{}).filter(key=>!e.days[key].p).map(key=>key.slice(0,10)).sort();
+  e.periodStart=dates[0]||(e.periodStart||defaultStart());
+  persist();renderDailyDetail(e.id);toast('تمت إعادة فتح آخر فترة يومية');
+}
+function reopenProductionPeriod(e){
+  if(!confirm('إعادة فتح آخر فترة إنتاج؟ ستعود السجلات والسلف إلى الفترة الحالية.'))return;
+  if(!(e.hist||[]).length){toast('لا توجد فترة قبض سابقة لإعادة فتحها');return;}
+  const period=e.hist[e.hist.length-1],periodId=String(period.id);
+  let restored=0;
+  (e.items||[]).forEach(record=>{
+    if(String(record.p||'')===periodId){delete record.p;restored++;}
+  });
+  (e.advances||[]).forEach(advance=>{
+    if(String(advance.p||'')===periodId){delete advance.p;restored++;}
+  });
+  e.hist.pop();
+  persist();renderProductionDetail(e.id);toast(restored?'تمت إعادة فتح الفترة ورجوع '+restored+' سجلًا':'تمت إعادة فتح آخر فترة');
 }
 function settlePeriod(){
   const e=getEmployee(currentEmployeeId);if(!e)return;
@@ -3690,6 +3778,11 @@ app.addEventListener('click',event=>{
     if(customer)settleManufacturingCustomer(customer);
     return;
   }
+  if(action==='reopen-manufacturing-period'){
+    const customer=getManufacturingCustomer(manufacturingCustomerId);
+    if(customer)reopenManufacturingCustomer(customer);
+    return;
+  }
   if(action==='manufacturing-customer-pdf'){
     const customer=getManufacturingCustomer(manufacturingCustomerId);
     if(customer)buildManufacturingCustomerReport(customer);
@@ -3759,6 +3852,9 @@ app.addEventListener('click',event=>{
   if(action==='settle-over'){
     const employee=getOverEmployee(overEmployeeId);if(employee)settleOver(employee);return;
   }
+  if(action==='reopen-over-period'){
+    const employee=getOverEmployee(overEmployeeId);if(employee)reopenOverPeriod(employee);return;
+  }
   if(action==='delete-over-record'){
     const employee=getOverEmployee(overEmployeeId);
     if(employee&&confirm('حذف يوم أوفر هذا؟')){delete employee.days[button.dataset.recordKey];persist();renderOverDetail(employee.id);toast('تم حذف اليوم');}
@@ -3806,6 +3902,11 @@ app.addEventListener('click',event=>{
     if(employee)settleDaily(employee);
     return;
   }
+  if(action==='reopen-daily-period'){
+    const employee=getDailyEmployee(dailyEmployeeId);
+    if(employee)reopenDailyPeriod(employee);
+    return;
+  }
   if(action==='edit-daily-employee'){editDailyEmployee();return;}
   if(action==='delete-daily-record'){
     const employee=getDailyEmployee(dailyEmployeeId);
@@ -3831,6 +3932,11 @@ app.addEventListener('click',event=>{
   if(action==='production-settle'){
     const employee=getProductionEmployee(productionEmployeeId);
     if(employee)settleProduction(employee);
+    return;
+  }
+  if(action==='reopen-production-period'){
+    const employee=getProductionEmployee(productionEmployeeId);
+    if(employee)reopenProductionPeriod(employee);
     return;
   }
   if(action==='production-detail'){renderProductionDetail(id);return;}
@@ -3919,6 +4025,11 @@ app.addEventListener('click',event=>{
   if(action==='edit-day'){editDay(button.dataset.key);return;}
   if(action==='delete-day'){deleteDay(button.dataset.key);return;}
   if(action==='settle'){settlePeriod();return;}
+  if(action==='reopen-attendance-period'){
+    const employee=getEmployee(currentEmployeeId);
+    if(employee)reopenAttendancePeriod(employee);
+    return;
+  }
 });
 app.addEventListener('change',event=>{
   const input=event.target;
