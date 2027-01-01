@@ -920,6 +920,9 @@ function normalizeManufacturingGroup(group){
       dozenWeightKg:Math.max(0,Number(record.dozenWeightKg)||0),
       dozenWeightRemainder:Math.max(0,Number(record.dozenWeightRemainder)||0),
       dozenCount:Math.max(0,Number(record.dozenCount)||0),
+      meters:Math.max(0,Number(record.meters)||0),
+      itemLength:Math.max(0,Number(record.itemLength)||0),
+      piecesPerLength:Math.max(0,Number(record.piecesPerLength)||0),
       remainingGrams:Math.max(0,Number(record.remainingGrams)||0),
       price:Math.max(0,Number(record.price)||0),
       total:Math.max(0,Number(record.total)||0),
@@ -1414,7 +1417,9 @@ function buildManufacturingCustomerReport(customer){
   let rows='';
   (customer.records||[]).filter(record=>!record.p).slice().sort((a,b)=>String(a.date).localeCompare(String(b.date))).forEach(record=>{
     const dozenText=Number(record.dozenCount).toLocaleString('ar-EG',{maximumFractionDigits:3});
-    rows+='<tr><td>'+esc(record.date)+'</td><td>'+esc(record.worker||'')+'</td><td>'+esc(record.item||'')+'</td>'+
+    let itemText=esc(record.item||'');
+    if(manufacturingType==='finish')itemText+=esc(' · '+money(record.meters)+'م طول · '+money(record.itemLength)+'م × '+money(record.piecesPerLength)+' قطعة');
+    rows+='<tr><td>'+esc(record.date)+'</td><td>'+esc(record.worker||'')+'</td><td>'+itemText+'</td>'+
       '<td>'+dozenText+'</td><td>'+money(record.price)+'</td><td>'+money(record.total)+'</td></tr>';
   });
   if(!rows)rows='<tr><td colspan="6">لا توجد سجلات غير مسوّاة</td></tr>';
@@ -1479,43 +1484,82 @@ function getManufacturingCustomer(id){
 function addManufacturingRecord(customer){
   ensureManufacturingData();
   const workers=db.manufacturing.workers.slice().sort((a,b)=>a.name.localeCompare(b.name,'ar'));
-  if(!workers.length){toast('أضف العمال الخارجية من زر عمال المصنعية الخارجية أولًا');return;}
-  const options=workers.map(worker=>'<option value="'+worker.id+'">'+esc(worker.name)+'</option>').join('');
-  showModal('إضافة سجل '+manufacturingTitle(manufacturingType),
-    '<label class="field"><span>التاريخ</span><input id="manufacturing-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
-    '<label class="field"><span>اختيار العامل</span><select id="manufacturing-worker">'+options+'</select></label>'+
-    '<label class="field"><span>اسم الصنف</span><input id="manufacturing-item" maxlength="100" placeholder="مثال: شال، بيور"></label>'+
-    '<div class="row"><label class="field grow"><span>الوزن بالكيلو</span><input id="manufacturing-kg" type="number" min="0" step="0.001" inputmode="decimal" value="0"></label>'+
-    '<label class="field grow"><span>الوزن بالجرام</span><input id="manufacturing-grams" type="number" min="0" step="1" inputmode="numeric" value="0"></label></div>'+
-    '<label class="field"><span>عدد الدستة الناتج</span><input id="manufacturing-dozen-count" type="text" inputmode="decimal" placeholder="مثال: 100"></label>'+
-    '<label class="field"><span>السعر للدستة</span><input id="manufacturing-price" type="text" inputmode="decimal" placeholder="0.00"></label>'+
-    '<p class="sub">سيُحسب وزن الدستة = الوزن الإجمالي ÷ عدد الدستة.</p>',
+  const dateField='<label class="field"><span>التاريخ</span><input id="manufacturing-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>';
+  if(manufacturingType==='cut'){
+    if(!workers.length){toast('أضف العمال الخارجية من زر عمال المصنعية الخارجية أولًا');return;}
+    const options=workers.map(worker=>'<option value="'+worker.id+'">'+esc(worker.name)+'</option>').join('');
+    showModal('إضافة سجل مصنعية قص',
+      dateField+
+      '<label class="field"><span>اختيار العامل</span><select id="manufacturing-worker">'+options+'</select></label>'+
+      '<label class="field"><span>اسم الصنف</span><input id="manufacturing-item" maxlength="100" placeholder="مثال: شال، بيور"></label>'+
+      '<div class="row"><label class="field grow"><span>الوزن بالكيلو</span><input id="manufacturing-kg" type="number" min="0" step="0.001" value="0"></label>'+
+      '<label class="field grow"><span>الوزن بالجرام</span><input id="manufacturing-grams" type="number" min="0" step="1" value="0"></label></div>'+
+      '<label class="field"><span>عدد الدستة الناتج</span><input id="manufacturing-dozen-count" type="text" inputmode="decimal" placeholder="مثال: 100"></label>'+
+      '<label class="field"><span>السعر للدستة</span><input id="manufacturing-price" type="text" inputmode="decimal" placeholder="0.00"></label>'+
+      '<p class="sub">وزن الدستة = الوزن الإجمالي ÷ عدد الدستة.</p>',
+      'حفظ السجل',()=>{
+        const date=document.getElementById('manufacturing-date').value;
+        const workerId=Number(document.getElementById('manufacturing-worker').value);
+        const worker=workers.find(value=>Number(value.id)==workerId);
+        const item=document.getElementById('manufacturing-item').value.trim();
+        const kg=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-kg').value));
+        const grams=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-grams').value));
+        const dozenCount=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-dozen-count').value));
+        const price=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-price').value));
+        if(!date||date>dayKey(new Date())||!worker||!item||(!(kg>0||grams>0)||!(dozenCount>0))){toast('راجع التاريخ والعامل والصنف والوزن وعدد الدستة');return;}
+        const totalGrams=Math.round(kg*1000+grams);
+        const dozenWeightGrams=totalGrams/dozenCount;
+        const dozenWeightKg=Math.floor(dozenWeightGrams/1000);
+        const dozenWeightRemainder=Math.round(dozenWeightGrams-dozenWeightKg*1000);
+        customer.records=customer.records||[];
+        customer.records.unshift({
+          id:Date.now(),date,workerId:worker.id,worker:worker.name,item,
+          kg,grams,dozenWeightGrams,dozenWeightKg,dozenWeightRemainder,
+          dozenCount,remainingGrams:0,price,total:dozenCount*price
+        });
+        persist();modalRoot.innerHTML='';renderManufacturingCustomerDetail(customer.id);toast('تم حفظ سجل القص');
+      });
+    return;
+  }
+  if(manufacturingType==='finish'){
+    showModal('إضافة سجل مصنعية تقفيل',
+      dateField+
+      '<label class="field"><span>اسم الصنف</span><input id="manufacturing-item" maxlength="100" placeholder="مثال: طرحة، شال"></label>'+
+      '<div class="row"><label class="field grow"><span>عدد الأمتار</span><input id="manufacturing-meters" type="text" inputmode="decimal" value="0"></label>'+
+      '<label class="field grow"><span>طول القطعة بالمتر</span><input id="manufacturing-item-length" type="text" inputmode="decimal" placeholder="مثال: 2 أو 1.5"></label></div>'+
+      '<label class="field"><span>عدد القطع لكل طول</span><input id="manufacturing-pieces-per-length" type="text" inputmode="decimal" value="1"></label>'+
+      '<label class="field"><span>السعر للدستة</span><input id="manufacturing-price" type="text" inputmode="decimal" placeholder="0.00"></label>'+
+      '<p class="sub">عدد الدستة = (الأمتار ÷ طول القطعة × عدد القطع لكل طول) ÷ 12.</p>',
+      'حفظ السجل',()=>{
+        const date=document.getElementById('manufacturing-date').value;
+        const item=document.getElementById('manufacturing-item').value.trim();
+        const meters=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-meters').value));
+        const itemLength=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-item-length').value));
+        const piecesPerLength=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-pieces-per-length').value));
+        const price=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-price').value));
+        if(!date||date>dayKey(new Date())||!item||!(meters>0)||!(itemLength>0)||!(piecesPerLength>0)){toast('راجع التاريخ والصنف والأمتار وطول القطعة وعدد القطع');return;}
+        const pieces=(meters/itemLength)*piecesPerLength;
+        const dozenCount=pieces/12;
+        customer.records=customer.records||[];
+        customer.records.unshift({id:Date.now(),date,item,worker:'',meters,itemLength,piecesPerLength,dozenCount,price,total:dozenCount*price});
+        persist();modalRoot.innerHTML='';renderManufacturingCustomerDetail(customer.id);toast('تم حفظ سجل التقفيل');
+      });
+    return;
+  }
+  showModal('إضافة سجل مكوى',
+    dateField+
+    '<label class="field"><span>اسم الصنف</span><input id="manufacturing-item" maxlength="100" placeholder="مثال: قميص، بنطلون"></label>'+
+    '<label class="field"><span>عدد الدستة</span><input id="manufacturing-dozen-count" type="text" inputmode="decimal" placeholder="مثال: 20"></label>'+
+    '<label class="field"><span>السعر للدستة</span><input id="manufacturing-price" type="text" inputmode="decimal" placeholder="0.00"></label>',
     'حفظ السجل',()=>{
       const date=document.getElementById('manufacturing-date').value;
-      const workerId=Number(document.getElementById('manufacturing-worker').value);
-      const worker=workers.find(value=>Number(value.id)==workerId);
       const item=document.getElementById('manufacturing-item').value.trim();
-      const kg=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-kg').value));
-      const grams=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-grams').value));
       const dozenCount=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-dozen-count').value));
       const price=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-price').value));
-      if(!date||date>dayKey(new Date())){toast('اختار تاريخًا صحيحًا');return;}
-      if(!worker||!item){toast('اختار العامل واكتب اسم الصنف');return;}
-      if(!(kg>0||grams>0)||!(dozenCount>0)){toast('أدخل وزنًا صحيحًا وعدد الدستة الناتج');return;}
-      const totalGrams=Math.round(kg*1000+grams);
-      const dozenWeightGrams=totalGrams/dozenCount;
-      const dozenWeightKg=Math.floor(dozenWeightGrams/1000);
-      const dozenWeightRemainder=Math.round(dozenWeightGrams-dozenWeightKg*1000);
-      const total=dozenCount*price;
+      if(!date||date>dayKey(new Date())||!item||!(dozenCount>0)){toast('راجع التاريخ والصنف وعدد الدستة');return;}
       customer.records=customer.records||[];
-      customer.records.unshift({
-        id:Date.now(),date,workerId:worker.id,worker:worker.name,item,
-        kg,grams,dozenWeightGrams,dozenWeightKg,dozenWeightRemainder,dozenCount,remainingGrams:0,price,total
-      });
-      persist();
-      modalRoot.innerHTML='';
-      renderManufacturingCustomerDetail(customer.id);
-      toast('تم حفظ سجل المصنعية');
+      customer.records.unshift({id:Date.now(),date,item,worker:'',dozenCount,price,total:dozenCount*price});
+      persist();modalRoot.innerHTML='';renderManufacturingCustomerDetail(customer.id);toast('تم حفظ سجل المكوى');
     });
 }
 function renderManufacturingCustomerDetail(id){
@@ -1540,12 +1584,21 @@ function renderManufacturingCustomerDetail(id){
   if(!(customer.records||[]).filter(record=>!record.p).length)html+='<div class="empty">لا توجد سجلات مصنعية للعميل</div>';
   (customer.records||[]).filter(record=>!record.p).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(record=>{
     const dozenText=Number(record.dozenCount).toLocaleString('ar-EG',{maximumFractionDigits:3});
-    const derivedKg=record.dozenWeightKg!=null?Number(record.dozenWeightKg):Math.floor((Number(record.dozenWeightGrams)||0)/1000);
-    const derivedGrams=record.dozenWeightRemainder!=null?Number(record.dozenWeightRemainder):Math.round((Number(record.dozenWeightGrams)||0)-derivedKg*1000);
-    html+='<div class="prod-history"><div class="dayhead"><span>'+esc(record.item)+' · '+esc(record.worker)+'</span>'+
+    let details='';
+    if(manufacturingType==='cut'){
+      const derivedKg=record.dozenWeightKg!=null?Number(record.dozenWeightKg):Math.floor((Number(record.dozenWeightGrams)||0)/1000);
+      const derivedGrams=record.dozenWeightRemainder!=null?Number(record.dozenWeightRemainder):Math.round((Number(record.dozenWeightGrams)||0)-derivedKg*1000);
+      details='<div class="sub">'+record.kg+' كيلو + '+record.grams+' جرام · '+dozenText+' دستة</div>'+
+        '<div class="sub">وزن الدستة الناتج: '+derivedKg+' كيلو و'+derivedGrams+' جرام · سعر الدستة: '+money(record.price)+'</div>';
+    }else if(manufacturingType==='finish'){
+      details='<div class="sub">'+money(record.meters)+' متر · طول القطعة '+money(record.itemLength)+' متر · '+money(record.piecesPerLength)+' قطعة لكل طول</div>'+
+        '<div class="sub">الناتج: '+dozenText+' دستة · سعر الدستة: '+money(record.price)+'</div>';
+    }else{
+      details='<div class="sub">'+dozenText+' دستة · سعر الدستة: '+money(record.price)+'</div>';
+    }
+    html+='<div class="prod-history"><div class="dayhead"><span>'+esc(record.item)+(record.worker?' · '+esc(record.worker):'')+'</span>'+
       '<span class="prod-card-total">'+money(record.total)+' جنيه</span></div>'+
-      '<div class="sub">'+record.kg+' كيلو + '+record.grams+' جرام · '+dozenText+' دستة</div>'+
-      '<div class="sub">وزن الدستة الناتج: '+derivedKg+' كيلو و'+derivedGrams+' جرام · سعر الدستة: '+money(record.price)+'</div>'+
+      details+
       '<div class="sub">التاريخ: '+esc(record.date)+'</div>'+
       '<button class="b danger" data-action="delete-manufacturing-record" data-record-id="'+record.id+'" style="width:100%;min-height:42px">حذف السجل</button></div>';
   });
