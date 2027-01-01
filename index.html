@@ -1562,6 +1562,78 @@ function addManufacturingRecord(customer){
       persist();modalRoot.innerHTML='';renderManufacturingCustomerDetail(customer.id);toast('تم حفظ سجل المكوى');
     });
 }
+function editManufacturingRecord(customer,recordId){
+  const record=(customer.records||[]).find(value=>Number(value.id)==Number(recordId));
+  if(!record)return;
+  const dateField='<label class="field"><span>التاريخ</span><input id="manufacturing-edit-date" type="date" max="'+dayKey(new Date())+'" value="'+esc(record.date||dayKey(new Date()))+'"></label>';
+  if(manufacturingType==='cut'){
+    const workers=db.manufacturing.workers.slice().sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+    const options=workers.map(worker=>'<option value="'+worker.id+'"'+(Number(worker.id)==Number(record.workerId)?' selected':'')+'>'+esc(worker.name)+'</option>').join('');
+    showModal('تعديل سجل القص',
+      dateField+
+      '<label class="field"><span>العامل الخارجي</span><select id="manufacturing-edit-worker">'+options+'</select></label>'+
+      '<label class="field"><span>اسم الصنف</span><input id="manufacturing-edit-item" value="'+esc(record.item||'')+'"></label>'+
+      '<div class="row"><label class="field grow"><span>الوزن بالكيلو</span><input id="manufacturing-edit-kg" type="number" min="0" step="0.001" value="'+esc(record.kg||0)+'"></label>'+
+      '<label class="field grow"><span>الوزن بالجرام</span><input id="manufacturing-edit-grams" type="number" min="0" step="1" value="'+esc(record.grams||0)+'"></label></div>'+
+      '<label class="field"><span>عدد الدستة الناتج</span><input id="manufacturing-edit-dozen" type="text" inputmode="decimal" value="'+esc(record.dozenCount||0)+'"></label>'+
+      '<label class="field"><span>السعر للدستة</span><input id="manufacturing-edit-price" type="text" inputmode="decimal" value="'+esc(record.price||0)+'"></label>',
+      'حفظ التعديل',()=>{
+        const date=document.getElementById('manufacturing-edit-date').value;
+        const workerId=Number(document.getElementById('manufacturing-edit-worker').value);
+        const worker=workers.find(value=>Number(value.id)==workerId);
+        const item=document.getElementById('manufacturing-edit-item').value.trim();
+        const kg=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-edit-kg').value));
+        const grams=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-edit-grams').value));
+        const dozenCount=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-edit-dozen').value));
+        const price=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-edit-price').value));
+        if(!date||date>dayKey(new Date())||!worker||!item||(!(kg>0||grams>0)||!(dozenCount>0))){toast('راجع بيانات التعديل');return;}
+        const totalGrams=Math.round(kg*1000+grams);
+        const dozenWeightGrams=totalGrams/dozenCount;
+        const dozenWeightKg=Math.floor(dozenWeightGrams/1000);
+        const dozenWeightRemainder=Math.round(dozenWeightGrams-dozenWeightKg*1000);
+        Object.assign(record,{date,workerId:worker.id,worker:worker.name,item,kg,grams,dozenWeightGrams,dozenWeightKg,dozenWeightRemainder,dozenCount,price,total:dozenCount*price});
+        persist();modalRoot.innerHTML='';renderManufacturingCustomerDetail(customer.id);toast('تم تعديل سجل القص');
+      });
+    return;
+  }
+  if(manufacturingType==='finish'){
+    showModal('تعديل سجل التقفيل',
+      dateField+
+      '<label class="field"><span>اسم الصنف</span><input id="manufacturing-edit-item" value="'+esc(record.item||'')+'"></label>'+
+      '<div class="row"><label class="field grow"><span>عدد الأمتار</span><input id="manufacturing-edit-meters" type="text" value="'+esc(record.meters||0)+'"></label>'+
+      '<label class="field grow"><span>طول القطعة بالمتر</span><input id="manufacturing-edit-length" type="text" value="'+esc(record.itemLength||0)+'"></label></div>'+
+      '<label class="field"><span>عدد القطع لكل طول</span><input id="manufacturing-edit-pieces" type="text" value="'+esc(record.piecesPerLength||1)+'"></label>'+
+      '<label class="field"><span>السعر للدستة</span><input id="manufacturing-edit-price" type="text" value="'+esc(record.price||0)+'"></label>',
+      'حفظ التعديل',()=>{
+        const date=document.getElementById('manufacturing-edit-date').value;
+        const item=document.getElementById('manufacturing-edit-item').value.trim();
+        const meters=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-edit-meters').value));
+        const itemLength=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-edit-length').value));
+        const piecesPerLength=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-edit-pieces').value));
+        const price=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-edit-price').value));
+        if(!date||date>dayKey(new Date())||!item||!(meters>0)||!(itemLength>0)||!(piecesPerLength>0)){toast('راجع بيانات التعديل');return;}
+        const pieces=(meters/itemLength)*piecesPerLength;
+        const dozenCount=pieces/12;
+        Object.assign(record,{date,item,meters,itemLength,piecesPerLength,dozenCount,price,total:dozenCount*price});
+        persist();modalRoot.innerHTML='';renderManufacturingCustomerDetail(customer.id);toast('تم تعديل سجل التقفيل');
+      });
+    return;
+  }
+  showModal('تعديل سجل المكوى',
+    dateField+
+    '<label class="field"><span>اسم الصنف</span><input id="manufacturing-edit-item" value="'+esc(record.item||'')+'"></label>'+
+    '<label class="field"><span>عدد الدستة</span><input id="manufacturing-edit-dozen" type="text" value="'+esc(record.dozenCount||0)+'"></label>'+
+    '<label class="field"><span>السعر للدستة</span><input id="manufacturing-edit-price" type="text" value="'+esc(record.price||0)+'"></label>',
+    'حفظ التعديل',()=>{
+      const date=document.getElementById('manufacturing-edit-date').value;
+      const item=document.getElementById('manufacturing-edit-item').value.trim();
+      const dozenCount=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-edit-dozen').value));
+      const price=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-edit-price').value));
+      if(!date||date>dayKey(new Date())||!item||!(dozenCount>0)){toast('راجع بيانات التعديل');return;}
+      Object.assign(record,{date,item,dozenCount,price,total:dozenCount*price});
+      persist();modalRoot.innerHTML='';renderManufacturingCustomerDetail(customer.id);toast('تم تعديل سجل المكوى');
+    });
+}
 function renderManufacturingCustomerDetail(id){
   activeSection='manufacturing';
   ensureManufacturingData();
@@ -1600,7 +1672,8 @@ function renderManufacturingCustomerDetail(id){
       '<span class="prod-card-total">'+money(record.total)+' جنيه</span></div>'+
       details+
       '<div class="sub">التاريخ: '+esc(record.date)+'</div>'+
-      '<button class="b danger" data-action="delete-manufacturing-record" data-record-id="'+record.id+'" style="width:100%;min-height:42px">حذف السجل</button></div>';
+      '<div class="bar" style="margin-bottom:0"><button class="b ghost" data-action="edit-manufacturing-record" data-record-id="'+record.id+'">تعديل السجل</button>'+
+      '<button class="b danger" data-action="delete-manufacturing-record" data-record-id="'+record.id+'">حذف السجل</button></div></div>';
   });
   if((customer.payments||[]).filter(payment=>!payment.p).length){
     html+='<h2>المبالغ المسجلة</h2>';
@@ -3525,13 +3598,9 @@ document.addEventListener('touchend',(event)=>{
     }else if(activeSection==='daily'&&dailyEmployeeId){
       dailyEmployeeId=null;
       renderDailyHome();
-    }else if(activeSection==='daily-production'){
-      renderLanding();
     }else if(activeSection==='manufacturing'&&manufacturingCustomerId){
       manufacturingCustomerId=null;
       renderManufacturingHome();
-    }else if(activeSection==='manufacturing'){
-      renderLanding();
     }else if(activeSection==='attendance'||activeSection==='production'||activeSection==='daily'){
       renderLanding();
     }
@@ -3619,6 +3688,12 @@ app.addEventListener('click',event=>{
       customer.records=customer.records.filter(record=>Number(record.id)!==recordId);
       persist();renderManufacturingCustomerDetail(customer.id);toast('تم حذف السجل');
     }
+    return;
+  }
+  if(action==='edit-manufacturing-record'){
+    const customer=getManufacturingCustomer(manufacturingCustomerId);
+    const recordId=Number(button.dataset.recordId);
+    if(customer)editManufacturingRecord(customer,recordId);
     return;
   }
   if(action==='open-attendance'){renderHome();return;}
