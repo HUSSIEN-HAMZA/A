@@ -1029,7 +1029,10 @@ function renderLanding(){
         '<button class="b ghost" data-action="backup">تنزيل نسخة JSON</button>'+
         '<button class="b ghost" data-action="restore">استعادة نسخة</button>'+
         '<button class="b" data-action="google-drive-setup">إعداد Google Drive</button>'+
-      '</div></div>';
+      '</div></div>'+
+    '<div class="sync-card compact"><div><strong>كشف التسوية الأسبوعية</strong>'+
+      '<div class="sub">ملخص مستحقات اليومية والأوفر والإنتاج قبل الصرف.</div></div>'+
+      '<div class="bar" style="margin-bottom:0"><button class="b" data-action="weekly-settlement">عرض الكشف</button></div></div>';
 }
 function renderHome(filterText='',focusSearch=true){
   activeSection='attendance';
@@ -1059,6 +1062,7 @@ function renderHome(filterText='',focusSearch=true){
       '<button data-action="google-drive-setup">نسخ تلقائي إلى Google Drive</button>'+
       '<button data-action="restore">استيراد / دمج بيانات</button>'+
       '<button data-action="remaining-balance">رصيد متبقي للموظف</button>'+
+      '<button data-action="weekly-settlement">كشف التسوية الأسبوعية</button>'+
       '<button data-action="pdf-choose">تقرير PDF</button>'+
       '<button class="danger" data-action="clear-all">مسح كل البيانات</button>'+
     '</div>':'')+
@@ -1154,9 +1158,13 @@ function dailyMinutes(e){
   Object.keys(e.days||{}).forEach(k=>{
     const record=e.days[k];
     if(record.p) return;
-    if(k.slice(0,10)>= (e.periodStart||defaultStart()))minutes+=Math.max(0,Number(record.minutes)||480);
+    if(k.slice(0,10)>= (e.periodStart||defaultStart()))minutes+=dailyRecordMinutes(record);
   });
   return minutes;
+}
+function dailyRecordMinutes(record){
+  const value=record&&record.minutes!=null?Number(record.minutes):480;
+  return Number.isFinite(value)?Math.max(0,value):480;
 }
 function dailyAdvances(e){
   return (e.advances||[]).filter(a=>{
@@ -2513,7 +2521,7 @@ function settleDaily(e){
   Object.keys(e.days||{}).forEach(k=>{
     const record=e.days[k];
     if(!record.p&&k.slice(0,10)>= (e.periodStart||defaultStart())){
-      record.p=periodId;settledMinutes+=Math.max(0,Number(record.minutes)||480);
+      record.p=periodId;settledMinutes+=dailyRecordMinutes(record);
     }
   });
   (e.advances||[]).forEach(a=>{
@@ -2538,14 +2546,14 @@ function buildDailyReport(employeeId,start,end){
     let keys=Object.keys(e.days||{}).filter(k=>!e.days[k].p).sort();
     if(start)keys=keys.filter(k=>k.slice(0,10)>=start);
     if(end)keys=keys.filter(k=>k.slice(0,10)<=end);
-    let minutes=keys.reduce((sum,k)=>sum+Math.max(0,Number(e.days[k].minutes)||480),0);
+    let minutes=keys.reduce((sum,k)=>sum+dailyRecordMinutes(e.days[k]),0);
     const gross=(minutes/480)*Math.max(0,Number(e.dailyRate)||0);
     const net=Math.max(0,gross-advances);
     let rows='';
     keys.forEach(k=>{
       const d=dateFromKey(k),record=e.days[k];
       rows+='<tr><td>'+d.getDate()+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'</td>'+
-        '<td>'+((Number(record.minutes||480)>=480)?'يوم':'خصم')+'</td>'+
+        '<td>'+(dailyRecordMinutes(record)>=480?'يوم':'خصم')+'</td>'+
         '<td>'+hoursText((Number(record.minutes)||0)/60)+'</td>'+
         '<td>'+esc(record.note||'')+'</td></tr>';
     });
@@ -2620,6 +2628,81 @@ function settleProduction(e){
   persist();
   renderProductionDetail(e.id);
   toast('تم القبض وإغلاق الفترة');
+}
+function weeklySettlementRows(){
+  ensureDailyData();
+  ensureOverData();
+  ensureProductionData();
+  const daily=db.dailyEmps.map(e=>{
+    const minutes=dailyMinutes(e);
+    const advances=dailyAdvances(e);
+    const deducted=Object.keys(e.days||{}).reduce((sum,key)=>{
+      const record=e.days[key];
+      return !record.p&&key.slice(0,10)>=(e.periodStart||defaultStart())
+        ?sum+Math.max(0,Number(record.deduct)||0):sum;
+    },0);
+    const gross=minutes/480*Math.max(0,Number(e.dailyRate)||0);
+    return {name:e.name,detail:dailyReportText(minutes)+' · خصم وقت '+hoursText(deducted/60),
+      gross,advances,net:Math.max(0,gross-advances),activity:minutes>0||deducted>0||advances>0};
+  }).filter(row=>row.activity);
+  const overtime=db.overEmps.map(e=>{
+    const minutes=overMinutes(e);
+    const advances=overAdvances(e);
+    const deducted=Object.keys(e.days||{}).reduce((sum,key)=>{
+      const record=e.days[key];
+      return !record.p&&key.slice(0,10)>=(e.periodStart||currentWeekStart())
+        ?sum+Math.max(0,Number(record.deduct)||0):sum;
+    },0);
+    const gross=minutes/60*(Math.max(0,Number(e.weeklyRate)||0)/6/8);
+    return {name:e.name,detail:hoursText(minutes/60)+' · خصم وقت '+hoursText(deducted/60),
+      gross,advances,net:Math.max(0,gross-advances),activity:minutes>0||deducted>0||advances>0};
+  }).filter(row=>row.activity);
+  const production=db.prodEmps.map(e=>{
+    const items=(e.items||[]).filter(item=>!item.p);
+    const gross=productionTotal(e);
+    const advances=(e.advances||[]).filter(advance=>!advance.p)
+      .reduce((sum,advance)=>sum+(Number(advance.amount)||0),0);
+    return {name:e.name,detail:items.length+' سجل إنتاج غير مسوّى',
+      gross,advances,net:gross-advances,activity:items.length>0||advances>0};
+  }).filter(row=>row.activity);
+  return {daily,overtime,production};
+}
+function weeklySettlementSection(title,rows){
+  if(!rows.length)return '<h2>'+esc(title)+'</h2><div class="empty">لا توجد مستحقات غير مسوّاة</div>';
+  const totals=rows.reduce((sum,row)=>({
+    gross:sum.gross+row.gross,
+    advances:sum.advances+row.advances,
+    net:sum.net+row.net
+  }),{gross:0,advances:0,net:0});
+  const body=rows.map(row=>'<tr><td style="border:1px solid var(--line);padding:7px">'+esc(row.name)+'<div class="sub">'+esc(row.detail)+'</div></td>'+
+    '<td style="border:1px solid var(--line);padding:7px">'+money(row.gross)+'</td>'+
+    '<td style="border:1px solid var(--line);padding:7px">'+money(row.advances)+'</td>'+
+    '<td style="border:1px solid var(--line);padding:7px">'+money(row.net)+'</td></tr>').join('');
+  return '<h2>'+esc(title)+'</h2><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:500px"><thead><tr>'+
+    '<th style="border:1px solid var(--line);padding:7px">الموظف / التفاصيل</th>'+
+    '<th style="border:1px solid var(--line);padding:7px">الإجمالي قبل خصم السلف</th>'+
+    '<th style="border:1px solid var(--line);padding:7px">السلف</th><th style="border:1px solid var(--line);padding:7px">الصافي</th>'+
+    '</tr></thead><tbody>'+body+'<tr class="total"><td style="border:1px solid var(--line);padding:7px;font-weight:800">إجمالي القسم</td>'+
+    '<td style="border:1px solid var(--line);padding:7px;font-weight:800">'+money(totals.gross)+'</td>'+
+    '<td style="border:1px solid var(--line);padding:7px;font-weight:800">'+money(totals.advances)+'</td>'+
+    '<td style="border:1px solid var(--line);padding:7px;font-weight:800">'+money(totals.net)+'</td></tr></tbody></table></div>';
+}
+function buildWeeklySettlementReport(){
+  const groups=weeklySettlementRows();
+  const allRows=[...groups.daily,...groups.overtime,...groups.production];
+  const total=allRows.reduce((sum,row)=>sum+row.net,0);
+  const printed=new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  const notice='<p class="note">يشمل الكشف السجلات غير المسوّاة منذ آخر قبض لكل موظف. لا يغيّر البيانات ولا يغلق فترة القبض.</p>';
+  const sections=weeklySettlementSection('موظفو اليومية',groups.daily)+
+    weeklySettlementSection('موظفو يومية أوفر',groups.overtime)+
+    weeklySettlementSection('موظفو الإنتاج',groups.production);
+  const summary='<h2>إجمالي صافي التسوية: '+money(total)+' جنيه</h2>';
+  const report='<h1>كشف التسوية الأسبوعية</h1><div class="report-date">تاريخ الكشف: '+esc(printed)+'</div>'+
+    notice+sections+summary;
+  document.getElementById('print-report').innerHTML=report;
+  showModal('كشف التسوية الأسبوعية',notice+sections+
+    '<div class="sync-card compact"><strong>إجمالي صافي التسوية: '+money(total)+' جنيه</strong></div>',
+    'تصدير PDF',()=>printReport());
 }
 function chooseProductionReport(employeeId){
   ensureProductionData();
@@ -2770,6 +2853,7 @@ app.addEventListener('click',event=>{
   if(action==='end-day-reminder-toggle'){toggleEndDayReminder();return;}
   if(action==='cloud-sync-login'){loginFirebase();return;}
   if(action==='cloud-sync-now'){uploadFirebaseState();return;}
+  if(action==='weekly-settlement'){buildWeeklySettlementReport();return;}
   if(action==='cloud-sync-logout'){
     if(firebaseAuth){
       signOut(firebaseAuth).then(()=>toast('تم تسجيل الخروج من المزامنة'));
