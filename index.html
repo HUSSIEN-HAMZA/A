@@ -62,6 +62,7 @@ h2{font-size:18px;margin:26px 0 13px;font-weight:800}
   transition:transform .2s ease,border-color .2s ease,box-shadow .2s ease,filter .2s ease}
 .section-card:nth-child(2){background:radial-gradient(ellipse at 100% 0%,#f2c98220,transparent 58%),linear-gradient(145deg,#302b25,#171e26 80%)}
 .section-card:nth-child(3){background:radial-gradient(ellipse at 100% 0%,#8ca9ff22,transparent 58%),linear-gradient(145deg,#202b3b,#141d28 80%)}
+.section-card:nth-child(4){background:radial-gradient(ellipse at 100% 0%,#d89cff22,transparent 58%),linear-gradient(145deg,#30243b,#171e28 80%)}
 .section-card:hover{transform:translateY(-4px);border-color:#76dcc077;box-shadow:0 18px 38px #0006;filter:brightness(1.08)}
 .section-card b{display:block;font-size:19px;margin:14px 0 5px;font-weight:800}
 .section-card span{display:block;color:#B1C0CB;font-size:13px}
@@ -70,6 +71,7 @@ h2{font-size:18px;margin:26px 0 13px;font-weight:800}
   box-shadow:inset 0 0 0 1px #ffffff10,0 7px 18px #0003}
 .section-card:nth-child(2) .section-icon{background:linear-gradient(145deg,#49402b,#302b25);color:var(--adv)}
 .section-card:nth-child(3) .section-icon{background:linear-gradient(145deg,#303e5a,#222b3c);color:#A9BCFF}
+.section-card:nth-child(4) .section-icon{background:linear-gradient(145deg,#4b365b,#30243b);color:#D9A9FF}
 .sync-card{margin-top:14px;padding:17px;border:1px solid #ffffff13;border-radius:21px;
   background:linear-gradient(145deg,#172633eF,#111b27f2);box-shadow:var(--sh);backdrop-filter:blur(14px)}
 .sync-card .row{justify-content:space-between}
@@ -246,11 +248,12 @@ const STORE = 'records';
 const RECORD_KEY = 'app';
 const LEGACY_KEY = 'att_v1';
 
-let db = { emps: [], next: 1, prodEmps: [], prodNext: 1, productionItems: [], productionItemNext: 1, dailyEmps: [], dailyNext: 1 };
+let db = { emps: [], next: 1, prodEmps: [], prodNext: 1, productionItems: [], productionItemNext: 1, dailyEmps: [], dailyNext: 1, overEmps: [], overNext: 1 };
 let idb = null;
 let currentEmployeeId = null;
 let productionEmployeeId = null;
 let dailyEmployeeId = null;
+let overEmployeeId = null;
 let activeSection = 'landing';
 let adminMenuOpen = false;
 let productionMenuOpen=false;
@@ -400,14 +403,16 @@ function getEndDayMissingRecords(date=new Date()){
     !(e.items||[]).some(item=>String(item.date||'').slice(0,10)===key)
   ).map(e=>e.name);
   const daily=weeklyOff?[]:(db.dailyEmps||[]).filter(e=>!(e.days&&e.days[key])).map(e=>e.name);
-  return {attendance,production,daily};
+  const over=weeklyOff?[]:(db.overEmps||[]).filter(e=>!(e.days&&e.days[key])).map(e=>e.name);
+  return {attendance,production,daily,over};
 }
 function showEndDayReminder(){
   const missing=getEndDayMissingRecords();
   const sections=[
     ['الحضور والانصراف',missing.attendance],
     ['الإنتاج',missing.production],
-    ['اليومية',missing.daily]
+    ['اليومية',missing.daily],
+    ['يومية أوفر',missing.over]
   ].filter(([,names])=>names.length);
   if(!sections.length)return;
   const lines=sections.map(([title,names])=>
@@ -527,7 +532,8 @@ function hasMeaningfulData(value){
   if(!value)return false;
   return (Array.isArray(value.emps)&&value.emps.length>0)||
     (Array.isArray(value.prodEmps)&&value.prodEmps.length>0)||
-    (Array.isArray(value.dailyEmps)&&value.dailyEmps.length>0);
+    (Array.isArray(value.dailyEmps)&&value.dailyEmps.length>0)||
+    (Array.isArray(value.overEmps)&&value.overEmps.length>0);
 }
 function firebaseUpdatedMillis(value){
   if(typeof value==='number')return value;
@@ -545,6 +551,10 @@ function rerenderActiveSection(){
   else if(activeSection==='daily'){
     if(dailyEmployeeId && getDailyEmployee(dailyEmployeeId))renderDailyDetail(dailyEmployeeId);
     else renderDailyHome();
+  }
+  else if(activeSection==='over'){
+    if(overEmployeeId && getOverEmployee(overEmployeeId))renderOverDetail(overEmployeeId);
+    else renderOverHome();
   }
   else if(activeSection==='attendance'){
     if(currentEmployeeId && getEmployee(currentEmployeeId))renderDetail(currentEmployeeId);
@@ -762,6 +772,20 @@ function normalizeData(value){
       advances:Array.isArray(e.advances)?e.advances:[],
       hist:Array.isArray(e.hist)?e.hist:[]
     })):([]),
+    overEmps:Array.isArray(value.overEmps)?value.overEmps.map((e,i)=>({
+      id:Number(e.id)||i+1,
+      name:String(e.name||'موظف يومية أوفر').trim(),
+      weeklyRate:Math.max(0,Number(e.weeklyRate)||0),
+      periodStart:e.periodStart||currentWeekStart(),
+      days:e.days&&typeof e.days==='object'?e.days:{},
+      advances:Array.isArray(e.advances)?e.advances.map((a,j)=>({
+        id:Number(a.id)||j+1,
+        date:a.date||'',
+        amount:Math.max(0,Number(a.amount)||0),
+        p:a.p
+      })) : [],
+      hist:Array.isArray(e.hist)?e.hist:[]
+    })):([]),
     prodNext: Math.max(
       Number(value.prodNext)||1,
       ...((Array.isArray(value.prodEmps)?value.prodEmps:[]).map(e=>(Number(e.id)||0)+1)),
@@ -770,6 +794,11 @@ function normalizeData(value){
     dailyNext:Math.max(
       Number(value.dailyNext)||1,
       ...((Array.isArray(value.dailyEmps)?value.dailyEmps:[]).map(e=>(Number(e.id)||0)+1)),
+      1
+    ),
+    overNext:Math.max(
+      Number(value.overNext)||1,
+      ...((Array.isArray(value.overEmps)?value.overEmps:[]).map(e=>(Number(e.id)||0)+1)),
       1
     ),
     productionItemNext:Math.max(
@@ -799,7 +828,7 @@ async function initialize(){
         persist();
         toast('تم نقل بياناتك القديمة إلى التخزين المحلي الجديد');
       }else{
-        db = {emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1};
+        db = {emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1,overEmps:[],overNext:1};
         persist();
       }
     }
@@ -894,6 +923,10 @@ function renderLanding(){
         '<div class="section-icon">◷</div><b>يومية</b>'+
         '<span>'+((db.dailyEmps||[]).length)+' موظف</span>'+
       '</button>'+
+      '<button class="section-card" data-action="open-over">'+
+        '<div class="section-icon">6</div><b>يومية أوفر</b>'+
+        '<span>'+((db.overEmps||[]).length)+' موظف</span>'+
+      '</button>'+
     '</div>'+
     '<div class="sync-card compact"><div><strong>تذكير التسجيلات الناقصة</strong>'+
         '<div class="sub">يفحص الحضور والإنتاج واليومية الساعة ٩ مساءً، إذا كان التطبيق مفتوحًا أو عند فتحه بعد ذلك. الجمعة إجازة للإنتاج واليومية.</div></div>'+
@@ -984,6 +1017,34 @@ function getProductionEmployee(id){
 function productionTotal(e){
   return (e.items||[]).filter(item=>!item.p).reduce((sum,item)=>sum+(Number(item.bundles)||0)*(Number(item.price)||0),0);
 }
+function ensureOverData(){
+  if(!Array.isArray(db.overEmps))db.overEmps=[];
+  if(!db.overNext)db.overNext=1;
+}
+function getOverEmployee(id){
+  ensureOverData();
+  return db.overEmps.find(e=>Number(e.id)===Number(id));
+}
+function overMinutes(e){
+  let minutes=0;
+  Object.keys(e.days||{}).forEach(k=>{
+    const record=e.days[k];
+    if(record.p) return;
+    if(k.slice(0,10)>= (e.periodStart||currentWeekStart()))minutes+=Math.max(0,Number(record.minutes)||0);
+  });
+  return minutes;
+}
+function overAdvances(e){
+  return (e.advances||[]).filter(a=>{
+    if(a.p)return false;
+    return !e.periodStart||!a.date||String(a.date)>=e.periodStart;
+  }).reduce((sum,a)=>sum+(Number(a.amount)||0),0);
+}
+function overNet(e){
+  const hourly=(Number(e.weeklyRate)||0)/6/8;
+  const gross=(overMinutes(e)/60)*hourly;
+  return Math.max(0,gross-overAdvances(e));
+}
 function ensureDailyData(){
   if(!Array.isArray(db.dailyEmps))db.dailyEmps=[];
   if(!db.dailyNext)db.dailyNext=1;
@@ -1010,6 +1071,178 @@ function dailyAdvances(e){
 function dailyNet(e){
   const gross=(dailyMinutes(e)/480)*Math.max(0,Number(e.dailyRate)||0);
   return Math.max(0,gross-dailyAdvances(e));
+}
+function renderOverHome(filterText=''){
+  activeSection='over';
+  ensureOverData();
+  const q=filterText.trim().toLowerCase();
+  const list=db.overEmps.filter(e=>e.name.toLowerCase().includes(q));
+  let html='<div class="top"><button class="back" data-action="open-landing">‹ الرئيسية</button></div>'+
+    '<h1>يومية أوفر</h1>'+
+    '<label class="field"><input class="search" id="over-search" placeholder="ابحث عن موظف يومية أوفر..." value="'+esc(filterText)+'"></label>'+
+    '<div class="section-title"><h2>الموظفين</h2><span class="sub">'+db.overEmps.length+' موظف</span></div>'+
+    '<div class="bar"><button class="b" data-action="add-over-employee">+ إضافة موظف أوفر</button></div>';
+  if(!list.length)html+='<div class="empty">'+(db.overEmps.length?'لا توجد نتائج':'لا يوجد موظفو يومية أوفر بعد')+'</div>';
+  list.forEach(e=>{
+    const net=overNet(e);
+    const minutes=overMinutes(e);
+    html+='<button class="emp" data-action="over-detail" data-id="'+e.id+'">'+
+      '<div class="av">'+esc((e.name.trim()[0]||'؟'))+'</div>'+
+      '<div class="grow"><div class="nm">'+esc(e.name)+'</div>'+
+      '<div class="sub">الأجر الأسبوعي: '+money(e.weeklyRate||0)+' · صافي '+money(net)+'</div></div>'+
+      '<span class="pill in">'+hoursText(minutes/60)+'</span></button>';
+  });
+  app.innerHTML=html;
+  const search=document.getElementById('over-search');
+  search.addEventListener('input',()=>renderOverHome(search.value));
+  if(filterText)search.setSelectionRange(search.value.length,search.value.length);
+}
+function addOverEmployee(){
+  showModal('إضافة موظف يومية أوفر',
+    '<label class="field"><span>اسم الموظف</span><input id="over-name" maxlength="100"></label>'+
+    '<label class="field"><span>الأجر الأسبوعي الكامل بالجنيه</span><input id="over-weekly" type="number" min="0" step="0.01" inputmode="decimal" value="0"></label>'+
+    '<div class="sub">النظام يحسب: الأجر الأسبوعي ÷ 6 ÷ 8 = سعر الساعة، ثم يخصم السلف.</div>',
+    'إضافة',()=>{
+      const name=document.getElementById('over-name').value.trim();
+      const weeklyRate=Math.max(0,Number(document.getElementById('over-weekly').value)||0);
+      if(!name){toast('اكتب اسم الموظف');return;}
+      ensureOverData();
+      db.overEmps.push({id:db.overNext++,name,weeklyRate,periodStart:currentWeekStart(),days:{},advances:[],hist:[]});
+      persist();modalRoot.innerHTML='';renderOverHome();toast('تمت إضافة موظف اليومية أوفر');
+    });
+}
+function editOverEmployee(){
+  const e=getOverEmployee(overEmployeeId);if(!e)return;
+  showModal('تعديل موظف يومية أوفر',
+    '<label class="field"><span>اسم الموظف</span><input id="over-name" value="'+esc(e.name)+'"></label>'+
+    '<label class="field"><span>الأجر الأسبوعي الكامل بالجنيه</span><input id="over-weekly" type="number" min="0" step="0.01" inputmode="decimal" value="'+(Number(e.weeklyRate)||0)+'"></label>'+
+    '<div class="sub">الحساب: الأجر الأسبوعي ÷ 6 ÷ 8 × الساعات + ثم خصم السلف.</div>',
+    'حفظ',()=>{
+      const name=document.getElementById('over-name').value.trim();
+      if(!name){toast('اكتب اسم الموظف');return;}
+      e.name=name;
+      e.weeklyRate=Math.max(0,Number(document.getElementById('over-weekly').value)||0);
+      persist();modalRoot.innerHTML='';renderOverDetail(e.id);toast('تم تعديل الموظف');
+    });
+}
+function addOverRecord(e){
+  showModal('تسجيل ساعات يومية أوفر',
+    '<label class="field"><span>التاريخ</span><input id="over-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
+    '<label class="field"><span>عدد الساعات الفعلية</span><input id="over-hours" type="number" min="0" max="24" step="0.25" inputmode="decimal" value="8"></label>'+
+    '<label class="field"><span>خصم وقت بالدقائق (اختياري)</span><input id="over-deduct" type="number" min="0" step="1" inputmode="numeric" value="0"></label>'+
+    '<label class="field"><span>ملاحظة (اختياري)</span><input id="over-note" maxlength="160"></label>',
+    'تسجيل اليوم',()=>{
+      const date=document.getElementById('over-date').value;
+      const hours=Math.max(0,Number(document.getElementById('over-hours').value)||0);
+      const deduct=Math.max(0,Number(document.getElementById('over-deduct').value)||0);
+      if(!date||date>dayKey(new Date())||hours<=0){toast('أدخل تاريخًا وعدد ساعات صحيحًا');return;}
+      if(e.days[date]&&!e.days[date].p){toast('يوجد تسجيل لهذا اليوم');return;}
+      const minutes=Math.max(0,Math.round(hours*60)-deduct);
+      const key=e.days[date]&&e.days[date].p?date+'~'+Date.now():date;
+      e.days[key]={minutes,deduct,note:document.getElementById('over-note').value.trim()};
+      persist();modalRoot.innerHTML='';renderOverDetail(e.id);toast('تم تسجيل الساعات');
+    });
+}
+function addOverAdvance(e){
+  showModal('سلفة يومية أوفر',
+    '<label class="field"><span>التاريخ</span><input id="over-advance-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
+    '<label class="field"><span>مبلغ السلفة</span><input id="over-advance-amount" type="number" min="0.01" step="0.01" inputmode="decimal"></label>',
+    'حفظ السلفة',()=>{
+      const date=document.getElementById('over-advance-date').value;
+      const amount=Number(document.getElementById('over-advance-amount').value)||0;
+      if(!date||date>dayKey(new Date())||amount<=0){toast('أدخل تاريخًا ومبلغًا صحيحين');return;}
+      e.advances=e.advances||[];
+      e.advances.push({id:Date.now(),date,amount});
+      persist();modalRoot.innerHTML='';renderOverDetail(e.id);toast('تم تسجيل السلفة');
+    });
+}
+function renderOverDetail(id){
+  const e=getOverEmployee(id);
+  if(!e){renderOverHome();return;}
+  activeSection='over';
+  overEmployeeId=e.id;
+  const minutes=overMinutes(e);
+  const advances=overAdvances(e);
+  const net=overNet(e);
+  const hourly=(Number(e.weeklyRate)||0)/6/8;
+  let html='<div class="top"><button class="back" data-action="open-over">‹ رجوع ليومية أوفر</button></div>'+
+    '<h1>'+esc(e.name)+'</h1>'+
+    '<div class="sum"><div><b>'+hoursText(minutes/60)+'</b><span>الساعات المسجلة</span></div>'+
+    '<div><b>'+money(advances)+'</b><span>السلف</span></div>'+
+    '<div><b>'+money(net)+'</b><span>صافي القبض</span></div></div>'+
+    '<div class="sub">الأجر الأسبوعي: '+money(e.weeklyRate||0)+' · سعر الساعة: '+money(hourly)+'</div>'+
+    '<div class="sub">الصافي = الساعات × سعر الساعة − السلف</div>'+
+    '<div class="bar"><button class="b" data-action="add-over-record">+ تسجيل ساعات</button>'+
+    '<button class="b alt" data-action="add-over-advance">سلفة</button></div>'+
+    '<div class="bar"><button class="b ghost" data-action="edit-over-employee">تعديل الاسم / القبض</button>'+
+    '<button class="b ghost" data-action="over-pdf-one">تقرير PDF</button></div>'+
+    '<div class="bar">'+
+    '<button class="b" data-action="settle-over">تم القبض الأسبوعي</button></div>';
+  const keys=Object.keys(e.days||{}).filter(k=>!e.days[k].p&&(k.slice(0,10)>= (e.periodStart||currentWeekStart()))).sort().reverse();
+  if(!keys.length)html+='<div class="empty">لا توجد ساعات مسجلة للفترة</div>';
+  keys.forEach(k=>{
+    const d=dateFromKey(k),record=e.days[k];
+    html+='<div class="prod-history"><div class="dayhead"><span>'+d.getDate()+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'</span>'+
+      '<span class="pill in">'+hoursText((record.minutes||0)/60)+'</span></div>'+
+      (record.note?'<div class="sub">ملاحظة: '+esc(record.note)+'</div>':'')+
+      (record.deduct?'<div class="sub">خصم وقت: '+record.deduct+' دقيقة</div>':'')+
+      '<button class="b danger" data-action="delete-over-record" data-record-key="'+esc(k)+'" style="width:100%;min-height:42px">حذف اليوم</button></div>';
+  });
+  html+='<hr><div class="bar"><button class="b danger" data-action="delete-over-employee">حذف الموظف</button></div>';
+  app.innerHTML=html;
+}
+function buildOverReport(employeeId,start,end){
+  ensureOverData();
+  const employees=employeeId?[getOverEmployee(employeeId)].filter(Boolean):db.overEmps;
+  const printed=new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  let html='<h1>تقرير يومية أوفر</h1><div class="report-date">تاريخ التقرير: '+esc(printed)+'</div>';
+  let preview='<h2 style="margin-top:0">معاينة تقرير يومية أوفر</h2>';
+  employees.forEach(e=>{
+    let minutes=0,advances=0,rows='';
+    Object.keys(e.days||{}).sort().forEach(k=>{
+      if(e.days[k].p)return;
+      if(start&&k.slice(0,10)<start)return;
+      if(end&&k.slice(0,10)>end)return;
+      const d=dateFromKey(k),record=e.days[k];
+      const recordMinutes=Math.max(0,Number(record.minutes)||0);
+      minutes+=recordMinutes;
+      rows+='<tr><td>'+d.getDate()+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'</td>'+
+        '<td>'+hoursText(recordMinutes/60)+'</td>'+
+        '<td>'+esc(record.note||'')+'</td></tr>';
+    });
+    (e.advances||[]).forEach(a=>{
+      if(a.p)return;
+      if(start&&a.date&&String(a.date)<start)return;
+      if(end&&a.date&&String(a.date)>end)return;
+      advances+=Number(a.amount)||0;
+    });
+    const hourly=(Number(e.weeklyRate)||0)/6/8;
+    const net=Math.max(0,(minutes/60)*hourly-advances);
+    if(!rows)rows='<tr><td colspan="3">لا توجد أيام مسجلة</td></tr>';
+    const table='<table><thead><tr><th>التاريخ</th><th>الساعات</th><th>الملاحظة</th></tr></thead><tbody>'+rows+
+      '<tr class="total"><td>الإجمالي</td><td>'+hoursText(minutes/60)+'</td><td>السلف: '+money(advances)+'</td></tr>'+
+      '<tr class="total"><td colspan="2">الأجر الأسبوعي / سعر الساعة</td><td>'+money(e.weeklyRate||0)+' / '+money(hourly)+'</td></tr>'+
+      '<tr class="total"><td colspan="2">الصافي التقديري</td><td>'+money(net)+' جنيه</td></tr></tbody></table>';
+    html+='<div class="employee-title"><b>'+esc(e.name)+'</b></div>'+table;
+    preview+='<div class="day"><div class="dayhead"><span>'+esc(e.name)+'</span><span class="pill in">'+money(net)+' جنيه</span></div>'+
+      '<div class="sub">الساعات: '+hoursText(minutes/60)+' · السلف: '+money(advances)+'</div></div>';
+  });
+  document.getElementById('print-report').innerHTML=html;
+  showModal('تقرير يومية أوفر PDF',preview,'تصدير PDF',()=>printReport());
+}
+function settleOver(e){
+  const minutes=overMinutes(e),advances=overAdvances(e),net=overNet(e);
+  if(!confirm('تأكيد قبض الأسبوع؟\nالساعات: '+hoursText(minutes/60)+'\nالسلف: '+money(advances)+'\nالصافي: '+money(net)))return;
+  const periodId=Date.now();
+  Object.keys(e.days||{}).forEach(k=>{
+    if(!e.days[k].p&&k.slice(0,10)>= (e.periodStart||currentWeekStart()))e.days[k].p=periodId;
+  });
+  (e.advances||[]).forEach(a=>{
+    if(!a.p&&(!e.periodStart||!a.date||String(a.date)>=e.periodStart))a.p=periodId;
+  });
+  (e.hist=e.hist||[]).push({id:periodId,at:periodId,minutes,advances,weeklyRate:Number(e.weeklyRate)||0,net});
+  e.periodStart=dayKey(new Date());
+  persist();renderOverDetail(e.id);toast('تم القبض الأسبوعي وإغلاق الفترة');
 }
 function dailyReportText(minutes){
   minutes=Math.max(0,Math.round(Number(minutes)||0));
@@ -1942,6 +2175,18 @@ function mergeImportedData(imported){
       if(!target.days[k])target.days[k]=JSON.parse(JSON.stringify(source.days[k]));
     });
   });
+  ensureOverData();
+  incoming.overEmps.forEach(source=>{
+    let target=db.overEmps.find(e=>e.name.trim()===source.name.trim());
+    if(!target){
+      target={...source,id:db.overNext++,days:{},advances:[],hist:[]};
+      db.overEmps.push(target);
+      addedEmployees++;
+    }
+    Object.keys(source.days||{}).forEach(k=>{
+      if(!target.days[k])target.days[k]=JSON.parse(JSON.stringify(source.days[k]));
+    });
+  });
   return {addedEmployees,addedDays,skippedDays};
 }
 function importDataText(text){
@@ -2308,7 +2553,7 @@ function clearAll(){
   if(!confirm('مسح جميع الموظفين والسجلات نهائيًا من هذا المتصفح؟ صدّر نسخة احتياطية أولًا إن احتجت بياناتك.'))return;
   if(!confirm('تأكيد أخير: لا يمكن التراجع عن المسح.'))return;
   firebaseClearPending=true;
-  db={emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1};persist();renderLanding();toast('تم مسح البيانات');
+  db={emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1,overEmps:[],overNext:1};persist();renderLanding();toast('تم مسح البيانات');
 }
 let edgeSwipeStart=null;
 document.addEventListener('touchstart',(event)=>{
@@ -2375,6 +2620,32 @@ app.addEventListener('click',event=>{
     return;
   }
   if(action==='open-daily'){renderDailyHome();return;}
+  if(action==='open-over'){renderOverHome();return;}
+  if(action==='add-over-employee'){addOverEmployee();return;}
+  if(action==='over-detail'){renderOverDetail(id);return;}
+  if(action==='add-over-record'){
+    const employee=getOverEmployee(overEmployeeId);if(employee)addOverRecord(employee);return;
+  }
+  if(action==='add-over-advance'){
+    const employee=getOverEmployee(overEmployeeId);if(employee)addOverAdvance(employee);return;
+  }
+  if(action==='edit-over-employee'){editOverEmployee();return;}
+  if(action==='over-pdf-one'){buildOverReport(overEmployeeId,currentWeekStart(),dayKey(new Date()));return;}
+  if(action==='settle-over'){
+    const employee=getOverEmployee(overEmployeeId);if(employee)settleOver(employee);return;
+  }
+  if(action==='delete-over-record'){
+    const employee=getOverEmployee(overEmployeeId);
+    if(employee&&confirm('حذف يوم أوفر هذا؟')){delete employee.days[button.dataset.recordKey];persist();renderOverDetail(employee.id);toast('تم حذف اليوم');}
+    return;
+  }
+  if(action==='delete-over-employee'){
+    const employee=getOverEmployee(overEmployeeId);
+    if(employee&&confirm('حذف موظف يومية أوفر "'+employee.name+'" وكل سجلاته؟')){
+      db.overEmps=db.overEmps.filter(e=>e.id!==employee.id);persist();renderOverHome();toast('تم حذف الموظف');
+    }
+    return;
+  }
   if(action==='toggle-daily-select'){
     dailyBulkSelectMode=!dailyBulkSelectMode;
     selectedDailyEmployeeIds.clear();
