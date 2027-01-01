@@ -1363,8 +1363,10 @@ function printReport(){
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<title>تقرير الموظفين</title><style>'+
     'body{font-family:Arial,sans-serif;color:#111;background:#f3f5f7;margin:0;padding:16px}'+
-    '.toolbar{position:sticky;top:0;padding:10px;text-align:center;background:#fff;border-bottom:1px solid #ddd}'+
-    '.toolbar button{border:0;border-radius:10px;background:#087f72;color:#fff;padding:12px 20px;font-size:16px;font-weight:bold}'+
+    '.toolbar{position:sticky;top:0;z-index:5;padding:10px;display:flex;gap:8px;justify-content:center;background:#fff;border-bottom:1px solid #ddd}'+
+    '.toolbar button{border:0;border-radius:10px;background:#087f72;color:#fff;padding:12px 18px;font-size:15px;font-weight:bold}'+
+    '.toolbar .back{background:#eef3f2;color:#21423c}'+
+    '.toolbar .pdf{background:#1f6f62}'+
     '.report{max-width:900px;margin:16px auto;padding:20px;background:#fff}'+
     '.report h1{font-size:22px;margin:0 0 4px}.report-date{color:#555;font-size:12px;margin-bottom:18px}'+
     'table{width:100%;border-collapse:collapse;margin:0 0 18px}'+
@@ -1373,9 +1375,33 @@ function printReport(){
     '.total{font-weight:bold;background:#f2f2f2}'+
     '@media print{body{background:#fff;padding:0}.toolbar{display:none}.report{max-width:none;margin:0;padding:15px}'+
     'th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}'+
-    '</style></head><body><div class="toolbar"><button type="button" onclick="window.print()">طباعة / حفظ PDF</button></div>'+
+    '</style></head><body><div class="toolbar">'+
+    '<button class="back" type="button" id="report-back">رجوع</button>'+
+    '<button type="button" onclick="window.print()">طباعة</button>'+
+    '<button class="pdf" type="button" id="export-pdf">تصدير PDF</button>'+
+    '</div>'+
     '<main class="report">'+report+'</main></body></html>');
   reportWindow.document.close();
+  reportWindow.addEventListener('load',()=>{},{once:true});
+  reportWindow.document.getElementById('export-pdf').onclick=()=>reportWindow.print();
+  reportWindow.document.getElementById('report-back').onclick=()=>{
+    if(reportWindow.history.length>1)reportWindow.history.back();
+    else reportWindow.close();
+  };
+  let reportTouchStart=null;
+  reportWindow.document.addEventListener('touchstart',(event)=>{
+    const point=event.changedTouches[0];
+    if(point && point.clientX>=reportWindow.innerWidth-28)reportTouchStart=point;
+  },{passive:true});
+  reportWindow.document.addEventListener('touchend',(event)=>{
+    if(!reportTouchStart)return;
+    const point=event.changedTouches[0];
+    if(point && reportTouchStart.clientX-point.clientX>70){
+      if(reportWindow.history.length>1)reportWindow.history.back();
+      else reportWindow.close();
+    }
+    reportTouchStart=null;
+  },{passive:true});
 }
 function addEmployee(){
   showModal('إضافة موظف',
@@ -1979,7 +2005,7 @@ function buildDailyReport(employeeId,start,end){
       '<div class="sub">اليومية: '+money(e.dailyRate||0)+' · السلف: '+money(advances)+' · الصافي: '+money(net)+' جنيه</div></div>';
   });
   document.getElementById('print-report').innerHTML=html;
-  showModal('تقرير يومية PDF',preview,'طباعة / حفظ PDF',()=>{
+  showModal('تقرير يومية PDF',preview,'تصدير PDF',()=>{
     printReport();
   });
 }
@@ -2081,7 +2107,7 @@ function buildProductionReport(employeeId,start,end){
       '</div><div style="overflow-x:auto">'+table+'</div>';
   });
   document.getElementById('print-report').innerHTML=html;
-  showModal('تقرير إنتاج PDF',preview,'طباعة / حفظ PDF',()=>{
+  showModal('تقرير إنتاج PDF',preview,'تصدير PDF',()=>{
     printReport();
   });
 }
@@ -2124,7 +2150,7 @@ function buildReport(employeeId,start,end){
       '<div style="overflow-x:auto">'+table+'</div>';
   });
   document.getElementById('print-report').innerHTML=html;
-  showModal('تقرير PDF',preview,'طباعة / حفظ PDF',()=>{
+  showModal('تقرير PDF',preview,'تصدير PDF',()=>{
     printReport();
   });
 }
@@ -2134,6 +2160,35 @@ function clearAll(){
   firebaseClearPending=true;
   db={emps:[],next:1,prodEmps:[],prodNext:1,dailyEmps:[],dailyNext:1};persist();renderLanding();toast('تم مسح البيانات');
 }
+let edgeSwipeStart=null;
+document.addEventListener('touchstart',(event)=>{
+  const point=event.changedTouches[0];
+  if(point && point.clientX>=window.innerWidth-28){
+    edgeSwipeStart=point;
+  }else{
+    edgeSwipeStart=null;
+  }
+},{passive:true});
+document.addEventListener('touchend',(event)=>{
+  if(!edgeSwipeStart)return;
+  const point=event.changedTouches[0];
+  if(point && edgeSwipeStart.clientX-point.clientX>70){
+    if(modalRoot.innerHTML){
+      modalRoot.innerHTML='';
+    }else if(activeSection==='attendance'&&currentEmployeeId){
+      renderHome();
+    }else if(activeSection==='production'&&productionEmployeeId){
+      productionEmployeeId=null;
+      renderProductionHome();
+    }else if(activeSection==='daily'&&dailyEmployeeId){
+      dailyEmployeeId=null;
+      renderDailyHome();
+    }else if(activeSection==='attendance'||activeSection==='production'||activeSection==='daily'){
+      renderLanding();
+    }
+  }
+  edgeSwipeStart=null;
+},{passive:true});
 app.addEventListener('click',event=>{
   const button=event.target.closest('[data-action]');
   if(!button)return;
