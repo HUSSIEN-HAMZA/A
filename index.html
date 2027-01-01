@@ -56,7 +56,7 @@ h2{font-size:18px;margin:26px 0 13px;font-weight:800}
 .dashboard div:nth-child(2) b{color:#f3959b}
 .dashboard div:nth-child(3){background:linear-gradient(145deg,#493d27,#2b261b);border-color:#f2c98233}
 .dashboard div:nth-child(3) b{color:#f2c982}
-.section-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+.section-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
 @media(max-width:560px){
   main{padding:18px 14px calc(48px + env(safe-area-inset-bottom))}
   .section-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
@@ -69,6 +69,8 @@ h2{font-size:18px;margin:26px 0 13px;font-weight:800}
 .section-card:nth-child(2){background:radial-gradient(ellipse at 100% 0%,#f2c98220,transparent 58%),linear-gradient(145deg,#302b25,#171e26 80%)}
 .section-card:nth-child(3){background:radial-gradient(ellipse at 100% 0%,#8ca9ff22,transparent 58%),linear-gradient(145deg,#202b3b,#141d28 80%)}
 .section-card:nth-child(4){background:radial-gradient(ellipse at 100% 0%,#d89cff22,transparent 58%),linear-gradient(145deg,#30243b,#171e28 80%)}
+.section-card:nth-child(5){background:radial-gradient(ellipse at 100% 0%,#76baff22,transparent 58%),linear-gradient(145deg,#20384b,#141d28 80%)}
+.section-card:nth-child(6){background:radial-gradient(ellipse at 100% 0%,#ffd47622,transparent 58%),linear-gradient(145deg,#433724,#171e28 80%)}
 .section-card:hover{transform:translateY(-4px);border-color:#76dcc077;box-shadow:0 18px 38px #0006;filter:brightness(1.08)}
 .section-card b{display:block;font-size:19px;margin:14px 0 5px;font-weight:800}
 .section-card span{display:block;color:#B1C0CB;font-size:13px}
@@ -78,6 +80,8 @@ h2{font-size:18px;margin:26px 0 13px;font-weight:800}
 .section-card:nth-child(2) .section-icon{background:linear-gradient(145deg,#49402b,#302b25);color:var(--adv)}
 .section-card:nth-child(3) .section-icon{background:linear-gradient(145deg,#303e5a,#222b3c);color:#A9BCFF}
 .section-card:nth-child(4) .section-icon{background:linear-gradient(145deg,#4b365b,#30243b);color:#D9A9FF}
+.section-card:nth-child(5) .section-icon{background:linear-gradient(145deg,#27485e,#21303d);color:#A6CDFF}
+.section-card:nth-child(6) .section-icon{background:linear-gradient(145deg,#55462c,#30291f);color:#FFD98A}
 .sync-card{margin-top:14px;padding:17px;border:1px solid #ffffff13;border-radius:21px;
   background:linear-gradient(145deg,#172633eF,#111b27f2);box-shadow:var(--sh);backdrop-filter:blur(14px)}
 .sync-card .row{justify-content:space-between}
@@ -263,7 +267,15 @@ const RECORD_KEY = 'app';
 const LEGACY_KEY = 'att_v1';
 const OVER_EMPLOYEES_BACKUP_KEY='attendance_over_employees_backup_v1';
 
-let db = { emps: [], next: 1, prodEmps: [], prodNext: 1, productionItems: [], productionItemNext: 1, dailyEmps: [], dailyNext: 1, overEmps: [], overNext: 1, overDeletedNames: [] };
+let db = {
+  emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,
+  dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:[],
+  dailyProduction:{records:[],next:1},
+  manufacturing:{
+    cut:{customers:[],customerNext:1},
+    finish:{customers:[],customerNext:1}
+  }
+};
 let idb = null;
 let currentEmployeeId = null;
 let productionEmployeeId = null;
@@ -278,6 +290,9 @@ let dailyBulkSelectMode=false;
 let selectedDailyEmployeeIds=new Set();
 let overBulkSelectMode=false;
 let selectedOverEmployeeIds=new Set();
+let dailyProductionEmployeeId=null;
+let manufacturingType='cut';
+let manufacturingCustomerId=null;
 let app = document.getElementById('app');
 let modalRoot = document.getElementById('modal-root');
 const FIREBASE_CONFIG={
@@ -581,7 +596,10 @@ function hasMeaningfulData(value){
   return (Array.isArray(value.emps)&&value.emps.length>0)||
     (Array.isArray(value.prodEmps)&&value.prodEmps.length>0)||
     (Array.isArray(value.dailyEmps)&&value.dailyEmps.length>0)||
-    (Array.isArray(value.overEmps)&&value.overEmps.length>0);
+    (Array.isArray(value.overEmps)&&value.overEmps.length>0)||
+    (Array.isArray(value.dailyProduction?.records)&&value.dailyProduction.records.length>0)||
+    (Array.isArray(value.manufacturing?.cut?.customers)&&value.manufacturing.cut.customers.length>0)||
+    (Array.isArray(value.manufacturing?.finish?.customers)&&value.manufacturing.finish.customers.length>0);
 }
 function firebaseUpdatedMillis(value){
   if(typeof value==='number')return value;
@@ -821,6 +839,33 @@ async function initializeFirebaseSync(){
     cloudSyncStatus='error';
   }
 }
+function normalizeManufacturingGroup(group){
+  if(!group||!Array.isArray(group.customers))return {customers:[],customerNext:1};
+  const customers=group.customers.map((customer,i)=>({
+    id:Number(customer.id)||i+1,
+    name:String(customer.name||'عميل').trim(),
+    records:Array.isArray(customer.records)?customer.records.map((record,j)=>({
+      id:Number(record.id)||j+1,
+      date:record.date||dayKey(new Date()),
+      workerId:Number(record.workerId)||0,
+      worker:String(record.worker||'').trim(),
+      item:String(record.item||'').trim(),
+      kg:Math.max(0,Number(record.kg)||0),
+      grams:Math.max(0,Number(record.grams)||0),
+      dozenWeight:Math.max(0,Number(record.dozenWeight)||0),
+      dozenCount:Math.max(0,Number(record.dozenCount)||0),
+      remainingGrams:Math.max(0,Number(record.remainingGrams)||0),
+      price:Math.max(0,Number(record.price)||0),
+      total:Math.max(0,Number(record.total)||0),
+      p:record.p
+    })).filter(record=>record.item):[]
+  })).filter(customer=>customer.name);
+  return {
+    customers,
+    customerNext:Math.max(Number(group.customerNext)||1,
+      ...customers.map(customer=>(Number(customer.id)||0)+1),1)
+  };
+}
 function normalizeData(value){
   if(!value || !Array.isArray(value.emps)) throw new Error('الملف لا يحتوي على بيانات موظفين صالحة');
   const normalized = {
@@ -870,6 +915,23 @@ function normalizeData(value){
       })) : [],
       hist:Array.isArray(e.hist)?e.hist:[]
     })):([]),
+    dailyProduction:{
+      records:Array.isArray(value.dailyProduction?.records)?value.dailyProduction.records.map((record,i)=>({
+        id:Number(record.id)||i+1,
+        date:record.date||dayKey(new Date()),
+        item:String(record.item||'').trim(),
+        bundles:Math.max(0,Number(record.bundles)||0),
+        price:Math.max(0,Number(record.price)||0),
+        total:Math.max(0,Number(record.total)||((Number(record.bundles)||0)*(Number(record.price)||0))),
+        p:record.p
+      })).filter(record=>record.item):[],
+      next:Math.max(Number(value.dailyProduction?.next)||1,
+        ...((value.dailyProduction?.records||[]).map((record,i)=>(Number(record.id)||i+1)+1)),1)
+    },
+    manufacturing:{
+      cut:normalizeManufacturingGroup(value.manufacturing?.cut,'cut'),
+      finish:normalizeManufacturingGroup(value.manufacturing?.finish,'finish')
+    },
     prodNext: Math.max(
       Number(value.prodNext)||1,
       ...((Array.isArray(value.prodEmps)?value.prodEmps:[]).map(e=>(Number(e.id)||0)+1)),
@@ -912,7 +974,12 @@ async function initialize(){
         db = normalizeData(legacy);
         toast('تم نقل بياناتك القديمة إلى التخزين المحلي الجديد');
       }else{
-        db = {emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:[]};
+        db = {
+          emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,
+          dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:[],
+          dailyProduction:{records:[],next:1},
+          manufacturing:{cut:{customers:[],customerNext:1},finish:{customers:[],customerNext:1}}
+        };
       }
     }
     const restoredOverEmployees=restoreOverEmployeeMirror();
@@ -1030,6 +1097,14 @@ function renderLanding(){
       '<button class="section-card" data-action="open-over">'+
         '<div class="section-icon">6</div><b>يومية أوفر</b>'+
         '<span>'+((db.overEmps||[]).length)+' موظف</span>'+
+      '</button>'+
+      '<button class="section-card" data-action="open-daily-production">'+
+        '<div class="section-icon">≡</div><b>الإنتاج اليومي</b>'+
+        '<span>'+((db.dailyProduction?.records||[]).filter(record=>!record.p&&record.date==dayKey(new Date())).length)+' سجل اليوم</span>'+
+      '</button>'+
+      '<button class="section-card" data-action="open-manufacturing">'+
+        '<div class="section-icon">✂</div><b>مصنعية</b>'+
+        '<span>قص وتقفيل للعملاء</span>'+
       '</button>'+
     '</div>'+
     '<div class="sync-card compact"><div><strong>تذكير التسجيلات الناقصة</strong>'+
@@ -1163,9 +1238,251 @@ function ensureDailyData(){
   if(!Array.isArray(db.dailyEmps))db.dailyEmps=[];
   if(!db.dailyNext)db.dailyNext=1;
 }
+function ensureManufacturingData(){
+  if(!db.manufacturing||typeof db.manufacturing!=='object')db.manufacturing={cut:{customers:[],customerNext:1},finish:{customers:[],customerNext:1}};
+  ['cut','finish'].forEach(type=>{
+    if(!db.manufacturing[type]||typeof db.manufacturing[type]!=='object')db.manufacturing[type]={customers:[],customerNext:1};
+    if(!Array.isArray(db.manufacturing[type].customers))db.manufacturing[type].customers=[];
+    if(!db.manufacturing[type].customerNext)db.manufacturing[type].customerNext=1;
+  });
+}
+function manufacturingTitle(type){
+  return type==='finish'?'مصنعية تقفيل':'مصنعية قص';
+}
+function manufacturingCustomerTotal(customer){
+  return (customer.records||[]).filter(record=>!record.p)
+    .reduce((sum,record)=>sum+Math.max(0,Number(record.total)||0),0);
+}
+function manufacturingWeekRecords(customer){
+  const start=currentWeekStart();
+  const today=dayKey(new Date());
+  return (customer.records||[]).filter(record=>!record.p&&String(record.date)>=start&&String(record.date)<=today);
+}
+function renderManufacturingHome(){
+  activeSection='manufacturing';
+  ensureManufacturingData();
+  manufacturingCustomerId=null;
+  const group=db.manufacturing[manufacturingType];
+  const title=manufacturingTitle(manufacturingType);
+  let html='<div class="top"><button class="back" data-action="open-landing">‹ الرئيسية</button></div>'+
+    '<h1>مصنعية</h1>'+
+    '<div class="bar"><button class="b '+(manufacturingType==='cut'?'':'ghost')+'" data-action="manufacturing-type-cut">مصنعية قص</button>'+
+    '<button class="b '+(manufacturingType==='finish'?'':'ghost')+'" data-action="manufacturing-type-finish">مصنعية تقفيل</button></div>'+
+    '<div class="section-title"><h2>'+title+'</h2><span class="sub">'+group.customers.length+' عميل</span></div>'+
+    '<div class="bar"><button class="b" data-action="add-manufacturing-customer">+ إضافة عميل</button></div>';
+  if(!group.customers.length)html+='<div class="empty">لا توجد عملاء في '+title+' بعد</div>';
+  group.customers.forEach(customer=>{
+    const week=manufacturingWeekRecords(customer);
+    const total=manufacturingCustomerTotal(customer);
+    html+='<button class="emp" data-action="manufacturing-customer-detail" data-id="'+customer.id+'">'+
+      '<div class="av">'+esc((customer.name.trim()[0]||'؟'))+'</div>'+
+      '<div class="grow"><div class="nm">'+esc(customer.name)+'</div>'+
+      '<div class="sub">'+week.length+' سجل هذا الأسبوع · إجمالي غير مسوّى '+money(total)+' جنيه</div></div>'+
+      '<span class="pill in">'+money(total)+'</span></button>';
+  });
+  app.innerHTML=html;
+}
+function addManufacturingCustomer(){
+  ensureManufacturingData();
+  showModal('إضافة عميل - '+manufacturingTitle(manufacturingType),
+    '<label class="field"><span>اسم العميل</span><input id="manufacturing-customer-name" maxlength="100" placeholder="اسم العميل خارج المصنع"></label>',
+    'إضافة العميل',()=>{
+      const name=document.getElementById('manufacturing-customer-name').value.trim();
+      if(!name){toast('اكتب اسم العميل');return;}
+      const group=db.manufacturing[manufacturingType];
+      if(group.customers.some(customer=>customer.name.trim().toLowerCase()==name.trim().toLowerCase())){
+        toast('العميل موجود بالفعل في هذا القسم');
+        return;
+      }
+      group.customers.push({id:group.customerNext++,name,records:[]});
+      persist();
+      modalRoot.innerHTML='';
+      renderManufacturingHome();
+      toast('تمت إضافة العميل');
+    });
+}
+function getManufacturingCustomer(id){
+  ensureManufacturingData();
+  return db.manufacturing[manufacturingType].customers.find(customer=>Number(customer.id)==Number(id));
+}
+function addManufacturingRecord(customer){
+  const workers=db.emps.slice().sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+  if(!workers.length){toast('أضف العاملين في خانة الحضور أولًا');return;}
+  const options=workers.map(worker=>'<option value="'+worker.id+'">'+esc(worker.name)+'</option>').join('');
+  showModal('إضافة سجل '+manufacturingTitle(manufacturingType),
+    '<label class="field"><span>التاريخ</span><input id="manufacturing-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
+    '<label class="field"><span>اختيار العامل</span><select id="manufacturing-worker">'+options+'</select></label>'+
+    '<label class="field"><span>اسم الصنف</span><input id="manufacturing-item" maxlength="100" placeholder="مثال: شال، بيور"></label>'+
+    '<div class="row"><label class="field grow"><span>الوزن بالكيلو</span><input id="manufacturing-kg" type="number" min="0" step="0.001" inputmode="decimal" value="0"></label>'+
+    '<label class="field grow"><span>الوزن بالجرام</span><input id="manufacturing-grams" type="number" min="0" step="1" inputmode="numeric" value="0"></label></div>'+
+    '<label class="field"><span>وزن الدستة بالجرام</span><input id="manufacturing-dozen-weight" type="number" min="0.001" step="0.001" inputmode="decimal" placeholder="مثال: 120"></label>'+
+    '<label class="field"><span>السعر للدستة</span><input id="manufacturing-price" type="text" inputmode="decimal" placeholder="0.00"></label>'+
+    '<p class="sub">عدد الدستة = الوزن الإجمالي بالجرام ÷ وزن الدستة بالجرام.</p>',
+    'حفظ السجل',()=>{
+      const date=document.getElementById('manufacturing-date').value;
+      const workerId=Number(document.getElementById('manufacturing-worker').value);
+      const worker=workers.find(value=>Number(value.id)==workerId);
+      const item=document.getElementById('manufacturing-item').value.trim();
+      const kg=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-kg').value));
+      const grams=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-grams').value));
+      const dozenWeight=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-dozen-weight').value));
+      const price=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-price').value));
+      if(!date||date>dayKey(new Date())){toast('اختار تاريخًا صحيحًا');return;}
+      if(!worker||!item){toast('اختار العامل واكتب اسم الصنف');return;}
+      if(!(kg>0||grams>0)||!(dozenWeight>0)){toast('أدخل وزنًا صحيحًا ووزن الدستة');return;}
+      const totalGrams=Math.round(kg*1000+grams);
+      const dozenCount=totalGrams/dozenWeight;
+      const remainingGrams=Math.max(0,totalGrams-Math.floor(dozenCount)*dozenWeight);
+      const total=dozenCount*price;
+      customer.records=customer.records||[];
+      customer.records.unshift({
+        id:Date.now(),date,workerId:worker.id,worker:worker.name,item,
+        kg,grams,dozenWeight,dozenCount,remainingGrams,price,total
+      });
+      persist();
+      modalRoot.innerHTML='';
+      renderManufacturingCustomerDetail(customer.id);
+      toast('تم حفظ سجل المصنعية');
+    });
+}
+function renderManufacturingCustomerDetail(id){
+  activeSection='manufacturing';
+  ensureManufacturingData();
+  const customer=getManufacturingCustomer(id);
+  if(!customer){renderManufacturingHome();return;}
+  manufacturingCustomerId=customer.id;
+  const total=manufacturingCustomerTotal(customer);
+  let html='<div class="top"><button class="back" data-action="manufacturing-back-customers">‹ رجوع للعملاء</button></div>'+
+    '<h1>'+esc(customer.name)+'</h1>'+
+    '<div class="sum"><div><b>'+money(total)+'</b><span>المصنعية غير المسوّاة</span></div>'+
+    '<div><b>'+((customer.records||[]).filter(record=>!record.p).length)+'</b><span>عدد السجلات</span></div>'+
+    '<div><b>'+manufacturingTitle(manufacturingType)+'</b><span>القسم</span></div></div>'+
+    '<div class="bar"><button class="b" data-action="add-manufacturing-record">+ إضافة سجل مصنعية</button></div>';
+  if(!(customer.records||[]).filter(record=>!record.p).length)html+='<div class="empty">لا توجد سجلات مصنعية للعميل</div>';
+  (customer.records||[]).filter(record=>!record.p).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(record=>{
+    const dozenText=Number(record.dozenCount).toLocaleString('ar-EG',{maximumFractionDigits:3});
+    html+='<div class="prod-history"><div class="dayhead"><span>'+esc(record.item)+' · '+esc(record.worker)+'</span>'+
+      '<span class="prod-card-total">'+money(record.total)+' جنيه</span></div>'+
+      '<div class="sub">'+record.kg+' كيلو + '+record.grams+' جرام · '+dozenText+' دستة · المتبقي '+money(record.remainingGrams)+' جرام</div>'+
+      '<div class="sub">وزن الدستة: '+money(record.dozenWeight)+' جرام · سعر الدستة: '+money(record.price)+'</div>'+
+      '<div class="sub">التاريخ: '+esc(record.date)+'</div>'+
+      '<button class="b danger" data-action="delete-manufacturing-record" data-record-id="'+record.id+'" style="width:100%;min-height:42px">حذف السجل</button></div>';
+  });
+  app.innerHTML=html;
+}
 function getDailyEmployee(id){
   ensureDailyData();
   return db.dailyEmps.find(e=>Number(e.id)===Number(id));
+}
+function ensureDailyProductionData(){
+  if(!db.dailyProduction||typeof db.dailyProduction!=='object')db.dailyProduction={records:[],next:1};
+  if(!Array.isArray(db.dailyProduction.records))db.dailyProduction.records=[];
+  if(!db.dailyProduction.next)db.dailyProduction.next=1;
+}
+function dailyProductionTotal(start,end){
+  ensureDailyProductionData();
+  return db.dailyProduction.records.filter(record=>{
+    if(record.p)return false;
+    if(start&&String(record.date)<start)return false;
+    if(end&&String(record.date)>end)return false;
+    return true;
+  }).reduce((sum,record)=>sum+Math.max(0,Number(record.total)||(Number(record.bundles)||0)*(Number(record.price)||0)),0);
+}
+function renderDailyProductionHome(){
+  activeSection='daily-production';
+  ensureDailyProductionData();
+  const today=dayKey(new Date());
+  const weekStart=currentWeekStart();
+  const todayRecords=db.dailyProduction.records.filter(record=>!record.p&&record.date===today).slice().sort((a,b)=>String(b.id).localeCompare(String(a.id)));
+  const todayTotal=dailyProductionTotal(today,today);
+  const weekTotal=dailyProductionTotal(weekStart,today);
+  let html='<div class="top"><button class="back" data-action="open-landing">‹ الرئيسية</button></div>'+
+    '<h1>الإنتاج اليومي</h1>'+
+    '<div class="sum"><div><b>'+money(todayTotal)+'</b><span>إنتاج اليوم</span></div>'+
+    '<div><b>'+money(weekTotal)+'</b><span>إنتاج الأسبوع</span></div>'+
+    '<div><b>'+todayRecords.length+'</b><span>عدد السجلات</span></div></div>'+
+    '<div class="bar"><button class="b" data-action="add-daily-production">+ إضافة إنتاج اليوم</button>'+
+    '<button class="b ghost" data-action="daily-production-pdf">تقرير الإنتاج اليومي</button></div>';
+  if(!todayRecords.length)html+='<div class="empty">لا توجد سجلات إنتاج لهذا اليوم</div>';
+  todayRecords.forEach(record=>{
+    html+='<div class="prod-history"><div class="dayhead"><span>'+esc(record.item)+'</span>'+
+      '<span class="prod-card-total">'+money(record.total)+' جنيه</span></div>'+
+      '<div class="prod-row"><div><small>عدد الدستة</small><b>'+money(record.bundles)+'</b></div>'+
+      '<div><small>السعر للدستة</small><b>'+money(record.price)+'</b></div>'+
+      '<div><small>التاريخ</small><b>'+esc(record.date)+'</b></div></div>'+
+      '<button class="b danger" data-action="delete-daily-production" data-record-id="'+record.id+'" style="width:100%;min-height:42px">حذف السجل</button></div>';
+  });
+  app.innerHTML=html;
+}
+function addDailyProductionRecord(){
+  const catalog=(db.productionItems||[]).slice().sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+  showModal('إضافة إنتاج اليوم',
+    '<label class="field"><span>التاريخ</span><input id="daily-prod-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
+    '<datalist id="daily-production-options">'+catalog.map(item=>'<option value="'+esc(item.name)+'"></option>').join('')+'</datalist>'+
+    '<label class="field"><span>اسم الصنف</span><input id="daily-prod-item" list="daily-production-options" maxlength="100"></label>'+
+    '<div class="row"><label class="field grow"><span>عدد الدستة</span><input id="daily-prod-bundles" type="text" inputmode="decimal" placeholder="مثال: 3.5"></label>'+
+    '<label class="field grow"><span>السعر للدستة</span><input id="daily-prod-price" type="text" inputmode="decimal" placeholder="0.00"></label></div>',
+    'حفظ الإنتاج',()=>{
+      const date=document.getElementById('daily-prod-date').value;
+      const item=document.getElementById('daily-prod-item').value.trim();
+      const bundles=parseArabicNumber(document.getElementById('daily-prod-bundles').value);
+      const price=parseArabicNumber(document.getElementById('daily-prod-price').value);
+      if(!date||date>dayKey(new Date())){toast('اختار تاريخًا صحيحًا');return;}
+      if(!item||!(bundles>0)||!(price>=0)){toast('أدخل الصنف والعدد والسعر');return;}
+      ensureDailyProductionData();
+      const record={id:db.dailyProduction.next++,date,item,bundles,price,total:bundles*price};
+      db.dailyProduction.records.unshift(record);
+      const existing=(db.productionItems||[]).find(value=>value.name.trim().toLowerCase()===item.toLowerCase());
+      if(existing)existing.price=price;
+      persist();
+      modalRoot.innerHTML='';
+      renderDailyProductionHome();
+      toast('تم حفظ الإنتاج اليومي');
+    });
+  document.getElementById('daily-prod-item').addEventListener('change',event=>{
+    const existing=(db.productionItems||[]).find(value=>value.name.trim().toLowerCase()===event.target.value.trim().toLowerCase());
+    if(existing)document.getElementById('daily-prod-price').value=String(existing.price);
+  });
+}
+function buildDailyProductionReport(){
+  ensureDailyProductionData();
+  const today=dayKey(new Date());
+  const weekStart=currentWeekStart();
+  const todayRecords=db.dailyProduction.records.filter(record=>!record.p&&record.date===today);
+  const weekRecords=db.dailyProduction.records.filter(record=>!record.p&&String(record.date)>=weekStart&&String(record.date)<=today);
+  const todayTotal=dailyProductionTotal(today,today);
+  const weekTotal=dailyProductionTotal(weekStart,today);
+  const dailyPay=(db.dailyEmps||[]).reduce((sum,e)=>sum+dailyNet(e),0);
+  const overPay=(db.overEmps||[]).reduce((sum,e)=>sum+overNet(e),0);
+  const employeePay=dailyPay+overPay;
+  let preview='<h2 style="margin-top:0">الإنتاج اليومي</h2>'+
+    '<div class="sum"><div><b>'+money(todayTotal)+'</b><span>إنتاج اليوم</span></div>'+
+    '<div><b>'+money(employeePay)+'</b><span>قبض اليومية والأوفر</span></div></div>'+
+    '<div class="day"><div class="dayhead"><span>مقارنة الأسبوع</span>'+
+    '<span class="pill in">'+money(weekTotal)+' جنيه إنتاج</span></div>'+
+    '<div class="sub">إجمالي قبض الموظفين الحالي: '+money(employeePay)+' جنيه</div></div>';
+  if(todayRecords.length){
+    preview+='<div style="overflow-x:auto"><table><thead><tr><th>الصنف</th><th>عدد الدستة</th><th>السعر للدستة</th><th>الإجمالي</th></tr></thead><tbody>';
+    todayRecords.forEach(record=>{
+      preview+='<tr><td>'+esc(record.item)+'</td><td>'+money(record.bundles)+'</td>'+
+        '<td>'+money(record.price)+'</td><td>'+money(record.total)+'</td></tr>';
+    });
+    preview+='</tbody></table></div>';
+  }else{
+    preview+='<div class="empty">لا توجد سجلات اليوم</div>';
+  }
+  let report='<h1>تقرير الإنتاج اليومي</h1><div class="report-date">التاريخ: '+esc(today)+'</div>'+
+    '<table><thead><tr><th>الصنف</th><th>عدد الدستة</th><th>السعر للدستة</th><th>الإجمالي</th></tr></thead><tbody>';
+  todayRecords.forEach(record=>{
+    report+='<tr><td>'+esc(record.item)+'</td><td>'+money(record.bundles)+'</td>'+
+      '<td>'+money(record.price)+'</td><td>'+money(record.total)+'</td></tr>';
+  });
+  if(!todayRecords.length)report+='<tr><td colspan="4">لا توجد سجلات اليوم</td></tr>';
+  report+='</tbody></table><div class="employee-title"><b>إجمالي الإنتاج اليومي: '+money(todayTotal)+' جنيه</b></div>'+
+    '<div class="sub"><b>إنتاج الأسبوع: '+money(weekTotal)+' جنيه</b></div>'+
+    '<div class="sub"><b>إجمالي قبض اليومية والأوفر: '+money(employeePay)+' جنيه</b></div>';
+  document.getElementById('print-report').innerHTML=report;
+  showModal('تقرير الإنتاج اليومي',preview,'تصدير PDF',()=>printReport());
 }
 function dailyMinutes(e){
   let minutes=0;
@@ -1450,7 +1767,7 @@ function renderDailyHome(filterText=''){
     const card='<button class="emp" '+(dailyBulkSelectMode?'data-action="toggle-daily-selection"':'data-action="daily-detail"')+' data-id="'+e.id+'">'+
       '<div class="av">'+esc((e.name.trim()[0]||'؟'))+'</div>'+
       '<div class="grow"><div class="nm">'+esc(e.name)+'</div>'+
-      '<div class="sub">'+dailyReportText(minutes)+' · صافي '+money(net)+'</div></div>'+
+      '<div class="sub">قبض اليوم '+money(e.dailyRate||0)+' · '+dailyReportText(minutes)+' · صافي '+money(net)+'</div></div>'+
       '<span class="pill '+(advances?'adv':'in')+'">'+(advances?'سلف '+money(advances):(Object.keys(e.days||{}).filter(k=>!e.days[k].p&&k.slice(0,10)>= (e.periodStart||defaultStart())).length)+' يوم')+'</span></button>';
     html+=dailyBulkSelectMode
       ? '<div class="employee-line"><input class="employee-check" type="checkbox" data-daily-select="'+e.id+'" '+(selectedDailyEmployeeIds.has(Number(e.id))?'checked':'')+'>'+card+'</div>'
@@ -2390,6 +2707,35 @@ function mergeImportedData(imported){
       if(!target.days[k])target.days[k]=JSON.parse(JSON.stringify(source.days[k]));
     });
   });
+  ensureDailyProductionData();
+  (incoming.dailyProduction?.records||[]).forEach(source=>{
+    if(!(db.dailyProduction.records||[]).some(record=>String(record.id)==String(source.id)&&String(record.date)==String(source.date))){
+      db.dailyProduction.records.push(JSON.parse(JSON.stringify(source)));
+      addedDays++;
+    }else{
+      skippedDays++;
+    }
+  });
+  ensureManufacturingData();
+  ['cut','finish'].forEach(type=>{
+    const incomingCustomers=incoming.manufacturing?.[type]?.customers||[];
+    incomingCustomers.forEach(sourceCustomer=>{
+      let target=db.manufacturing[type].customers.find(customer=>customer.name.trim().toLowerCase()==sourceCustomer.name.trim().toLowerCase());
+      if(!target){
+        target={id:db.manufacturing[type].customerNext++,name:sourceCustomer.name,records:[]};
+        db.manufacturing[type].customers.push(target);
+        addedEmployees++;
+      }
+      (sourceCustomer.records||[]).forEach(sourceRecord=>{
+        if(!(target.records||[]).some(record=>String(record.id)==String(sourceRecord.id)&&String(record.date)==String(sourceRecord.date))){
+          target.records.push(JSON.parse(JSON.stringify(sourceRecord)));
+          addedDays++;
+        }else{
+          skippedDays++;
+        }
+      });
+    });
+  });
   return {addedEmployees,addedDays,skippedDays};
 }
 function importDataText(text){
@@ -2831,7 +3177,12 @@ function clearAll(){
   if(!confirm('مسح جميع الموظفين والسجلات نهائيًا من هذا المتصفح؟ صدّر نسخة احتياطية أولًا إن احتجت بياناتك.'))return;
   if(!confirm('تأكيد أخير: لا يمكن التراجع عن المسح.'))return;
   firebaseClearPending=true;
-  db={emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:(db.overEmps||[]).map(e=>e.name)};persist();renderLanding();toast('تم مسح البيانات');
+  db={
+    emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,
+    dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:(db.overEmps||[]).map(e=>e.name),
+    dailyProduction:{records:[],next:1},
+    manufacturing:{cut:{customers:[],customerNext:1},finish:{customers:[],customerNext:1}}
+  };persist();renderLanding();toast('تم مسح البيانات');
 }
 let employeeSwipeStart=null;
 let employeeSwipeHandledUntil=0;
@@ -2920,6 +3271,13 @@ document.addEventListener('touchend',(event)=>{
     }else if(activeSection==='daily'&&dailyEmployeeId){
       dailyEmployeeId=null;
       renderDailyHome();
+    }else if(activeSection==='daily-production'){
+      renderLanding();
+    }else if(activeSection==='manufacturing'&&manufacturingCustomerId){
+      manufacturingCustomerId=null;
+      renderManufacturingHome();
+    }else if(activeSection==='manufacturing'){
+      renderLanding();
     }else if(activeSection==='attendance'||activeSection==='production'||activeSection==='daily'){
       renderLanding();
     }
@@ -2943,6 +3301,38 @@ app.addEventListener('click',event=>{
     return;
   }
   if(action==='open-landing'){renderLanding();return;}
+  if(action==='open-daily-production'){renderDailyProductionHome();return;}
+  if(action==='add-daily-production'){addDailyProductionRecord();return;}
+  if(action==='delete-daily-production'){
+    const recordId=Number(button.dataset.recordId);
+    ensureDailyProductionData();
+    if(confirm('حذف سجل الإنتاج اليومي؟')){
+      db.dailyProduction.records=db.dailyProduction.records.filter(record=>Number(record.id)!==recordId);
+      persist();renderDailyProductionHome();toast('تم حذف السجل');
+    }
+    return;
+  }
+  if(action==='daily-production-pdf'){buildDailyProductionReport();return;}
+  if(action==='open-manufacturing'){manufacturingCustomerId=null;renderManufacturingHome();return;}
+  if(action==='manufacturing-type-cut'){manufacturingType='cut';manufacturingCustomerId=null;renderManufacturingHome();return;}
+  if(action==='manufacturing-type-finish'){manufacturingType='finish';manufacturingCustomerId=null;renderManufacturingHome();return;}
+  if(action==='add-manufacturing-customer'){addManufacturingCustomer();return;}
+  if(action==='manufacturing-customer-detail'){manufacturingCustomerId=id;renderManufacturingCustomerDetail(id);return;}
+  if(action==='manufacturing-back-customers'){manufacturingCustomerId=null;renderManufacturingHome();return;}
+  if(action==='add-manufacturing-record'){
+    const customer=getManufacturingCustomer(manufacturingCustomerId);
+    if(customer)addManufacturingRecord(customer);
+    return;
+  }
+  if(action==='delete-manufacturing-record'){
+    const customer=getManufacturingCustomer(manufacturingCustomerId);
+    const recordId=Number(button.dataset.recordId);
+    if(customer&&confirm('حذف سجل المصنعية؟')){
+      customer.records=customer.records.filter(record=>Number(record.id)!==recordId);
+      persist();renderManufacturingCustomerDetail(customer.id);toast('تم حذف السجل');
+    }
+    return;
+  }
   if(action==='open-attendance'){renderHome();return;}
   if(action==='open-production'){renderProductionHome();return;}
   if(action==='toggle-production-menu'){
