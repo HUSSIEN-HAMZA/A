@@ -50,13 +50,13 @@ h2{font-size:18px;margin:26px 0 13px;font-weight:800}
   border-radius:20px;padding:15px 9px;text-align:center;box-shadow:var(--sh)}
 .dashboard b{display:block;font-size:22px;color:var(--acc);font-weight:800}
 .dashboard span{font-size:12px;color:var(--mute)}
-.section-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
+.section-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
 @media(max-width:560px){
   main{padding:18px 14px calc(48px + env(safe-area-inset-bottom))}
   .section-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
-  .section-card:nth-child(3){grid-column:1/-1}
+  .section-card{min-height:138px;padding:15px}
 }
-.section-card{position:relative;overflow:hidden;min-height:174px;border:1px solid #ffffff19;border-radius:24px;padding:19px;
+.section-card{position:relative;overflow:hidden;min-height:150px;border:1px solid #ffffff19;border-radius:24px;padding:16px;
   background:radial-gradient(ellipse at 100% 0%,#76dcc022,transparent 58%),linear-gradient(145deg,#1b2c39,#121c27 80%);
   color:var(--ink);box-shadow:0 12px 28px #0004;text-align:right;cursor:pointer;
   transition:transform .2s ease,border-color .2s ease,box-shadow .2s ease,filter .2s ease}
@@ -261,6 +261,8 @@ let bulkSelectMode = false;
 let selectedEmployeeIds = new Set();
 let dailyBulkSelectMode=false;
 let selectedDailyEmployeeIds=new Set();
+let overBulkSelectMode=false;
+let selectedOverEmployeeIds=new Set();
 let app = document.getElementById('app');
 let modalRoot = document.getElementById('modal-root');
 const FIREBASE_CONFIG={
@@ -1081,17 +1083,28 @@ function renderOverHome(filterText=''){
     '<h1>يومية أوفر</h1>'+
     '<label class="field"><input class="search" id="over-search" placeholder="ابحث عن موظف يومية أوفر..." value="'+esc(filterText)+'"></label>'+
     '<div class="section-title"><h2>الموظفين</h2><span class="sub">'+db.overEmps.length+' موظف</span></div>'+
-    '<div class="bar"><button class="b" data-action="add-over-employee">+ إضافة موظف أوفر</button></div>';
+    '<div class="bar"><button class="b" data-action="add-over-employee">+ إضافة موظف أوفر</button>'+
+    '<button class="b ghost" data-action="toggle-over-select">'+(overBulkSelectMode?'إلغاء التحديد':'تحديد مجموعة')+'</button></div>';
   if(!list.length)html+='<div class="empty">'+(db.overEmps.length?'لا توجد نتائج':'لا يوجد موظفو يومية أوفر بعد')+'</div>';
+  const knownIds=new Set(db.overEmps.map(e=>Number(e.id)));
+  selectedOverEmployeeIds=new Set([...selectedOverEmployeeIds].filter(id=>knownIds.has(Number(id))));
   list.forEach(e=>{
     const net=overNet(e);
     const minutes=overMinutes(e);
-    html+='<button class="emp" data-action="over-detail" data-id="'+e.id+'">'+
+    const card='<button class="emp" '+(overBulkSelectMode?'data-action="toggle-over-selection"':'data-action="over-detail"')+' data-id="'+e.id+'">'+
       '<div class="av">'+esc((e.name.trim()[0]||'؟'))+'</div>'+
       '<div class="grow"><div class="nm">'+esc(e.name)+'</div>'+
       '<div class="sub">الأجر الأسبوعي: '+money(e.weeklyRate||0)+' · صافي '+money(net)+'</div></div>'+
       '<span class="pill in">'+hoursText(minutes/60)+'</span></button>';
+    html+=overBulkSelectMode
+      ? '<div class="employee-line"><input class="employee-check" type="checkbox" data-over-select="'+e.id+'" '+(selectedOverEmployeeIds.has(Number(e.id))?'checked':'')+'>'+card+'</div>'
+      : card;
   });
+  if(overBulkSelectMode){
+    const selected=db.overEmps.filter(e=>selectedOverEmployeeIds.has(Number(e.id)));
+    html+='<div class="bulk-bar"><span class="sub">تم تحديد '+selected.length+' موظف</span>'+
+      '<button class="b" data-action="bulk-over-record" '+(selected.length?'':'disabled')+'>تسجيل اليوم للمجموعة</button></div>';
+  }
   app.innerHTML=html;
   const search=document.getElementById('over-search');
   search.addEventListener('input',()=>renderOverHome(search.value));
@@ -1129,15 +1142,17 @@ function addOverRecord(e){
   showModal('تسجيل ساعات يومية أوفر',
     '<label class="field"><span>التاريخ</span><input id="over-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
     '<label class="field"><span>عدد الساعات الفعلية</span><input id="over-hours" type="number" min="0" max="24" step="0.25" inputmode="decimal" value="8"></label>'+
-    '<label class="field"><span>خصم وقت بالدقائق (اختياري)</span><input id="over-deduct" type="number" min="0" step="1" inputmode="numeric" value="0"></label>'+
+    '<label class="field"><span>خصم وقت بالساعات (اختياري)</span><input id="over-deduct" type="number" min="0" max="24" step="0.25" inputmode="decimal" value="0"></label>'+
     '<label class="field"><span>ملاحظة (اختياري)</span><input id="over-note" maxlength="160"></label>',
     'تسجيل اليوم',()=>{
       const date=document.getElementById('over-date').value;
       const hours=Math.max(0,Number(document.getElementById('over-hours').value)||0);
-      const deduct=Math.max(0,Number(document.getElementById('over-deduct').value)||0);
+      const deductHours=Math.max(0,Number(document.getElementById('over-deduct').value)||0);
       if(!date||date>dayKey(new Date())||hours<=0){toast('أدخل تاريخًا وعدد ساعات صحيحًا');return;}
       if(e.days[date]&&!e.days[date].p){toast('يوجد تسجيل لهذا اليوم');return;}
-      const minutes=Math.max(0,Math.round(hours*60)-deduct);
+      if(deductHours>hours){toast('خصم الوقت أكبر من الساعات المسجلة');return;}
+      const minutes=Math.max(0,Math.round((hours-deductHours)*60));
+      const deduct=Math.round(deductHours*60);
       const key=e.days[date]&&e.days[date].p?date+'~'+Date.now():date;
       e.days[key]={minutes,deduct,note:document.getElementById('over-note').value.trim()};
       persist();modalRoot.innerHTML='';renderOverDetail(e.id);toast('تم تسجيل الساعات');
@@ -1154,6 +1169,43 @@ function addOverAdvance(e){
       e.advances=e.advances||[];
       e.advances.push({id:Date.now(),date,amount});
       persist();modalRoot.innerHTML='';renderOverDetail(e.id);toast('تم تسجيل السلفة');
+    });
+}
+function bulkOverRecordForm(){
+  const employees=db.overEmps.filter(e=>selectedOverEmployeeIds.has(Number(e.id)));
+  if(!employees.length){toast('حدد موظفًا واحدًا على الأقل');return;}
+  const today=dayKey(new Date());
+  showModal('تسجيل يومية أوفر للمجموعة',
+    '<p class="sub">الموظفون المحددون: '+employees.map(e=>esc(e.name)).join('، ')+'</p>'+
+    '<label class="field"><span>التاريخ</span><input id="bulk-over-date" type="date" max="'+today+'" value="'+today+'"></label>'+
+    '<label class="field"><span>عدد ساعات العمل للجميع</span><input id="bulk-over-hours" type="number" min="0" max="24" step="0.25" inputmode="decimal" value="8"></label>'+
+    '<label class="field"><span>خصم وقت بالساعات (اختياري)</span><input id="bulk-over-deduct" type="number" min="0" max="24" step="0.25" inputmode="decimal" value="0"></label>'+
+    '<label class="field"><span>ملاحظة (اختياري)</span><input id="bulk-over-note" maxlength="160"></label>'+
+    '<p class="sub">الموظف المسجل لنفس التاريخ لن يتكرر عليه السجل.</p>',
+    'تسجيل للمجموعة',()=>{
+      const date=document.getElementById('bulk-over-date').value;
+      const hours=Math.max(0,Number(document.getElementById('bulk-over-hours').value)||0);
+      const deductHours=Math.max(0,Number(document.getElementById('bulk-over-deduct').value)||0);
+      const note=document.getElementById('bulk-over-note').value.trim();
+      if(!date||date>today||hours<=0){toast('أدخل تاريخًا وساعات صحيحة');return;}
+      if(deductHours>hours){toast('خصم الوقت أكبر من الساعات المسجلة');return;}
+      let changed=0,skipped=0;
+      employees.forEach(e=>{
+        if(!e.days)e.days={};
+        if(e.days[date]&&!e.days[date].p){skipped++;return;}
+        const key=e.days[date]&&e.days[date].p?date+'~'+Date.now():date;
+        const deduct=Math.round(deductHours*60);
+        const minutes=Math.max(0,Math.round((hours-deductHours)*60));
+        e.days[key]={minutes,deduct,note};
+        changed++;
+      });
+      if(!changed){toast('جميع الموظفين المحددين مسجل لهم اليوم');return;}
+      persist();
+      selectedOverEmployeeIds.clear();
+      overBulkSelectMode=false;
+      modalRoot.innerHTML='';
+      renderOverHome('',false);
+      toast(skipped?'تم تسجيل '+changed+' وتخطي '+skipped:'تم تسجيل '+changed+' موظفًا');
     });
 }
 function renderOverDetail(id){
@@ -1185,7 +1237,7 @@ function renderOverDetail(id){
     html+='<div class="prod-history"><div class="dayhead"><span>'+d.getDate()+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'</span>'+
       '<span class="pill in">'+hoursText((record.minutes||0)/60)+'</span></div>'+
       (record.note?'<div class="sub">ملاحظة: '+esc(record.note)+'</div>':'')+
-      (record.deduct?'<div class="sub">خصم وقت: '+record.deduct+' دقيقة</div>':'')+
+      (record.deduct?'<div class="sub">خصم وقت: '+hoursText(record.deduct/60)+'</div>':'')+
       '<button class="b danger" data-action="delete-over-record" data-record-key="'+esc(k)+'" style="width:100%;min-height:42px">حذف اليوم</button></div>';
   });
   html+='<hr><div class="bar"><button class="b danger" data-action="delete-over-employee">حذف الموظف</button></div>';
@@ -1322,12 +1374,14 @@ function bulkDailyRecordForm(){
   showModal('تسجيل يومية للمجموعة',
     '<p class="sub">الموظفون المحددون: '+employees.map(e=>esc(e.name)).join('، ')+'</p>'+
     '<label class="field"><span>التاريخ</span><input id="bulk-daily-date" type="date" max="'+today+'" value="'+today+'"></label>'+
-    '<label class="field"><span>خصم وقت بالدقائق للجميع (اختياري)</span><input id="bulk-daily-deduct" type="number" min="0" step="1" value="0"></label>'+
+    '<label class="field"><span>خصم وقت بالساعات للجميع (اختياري)</span><input id="bulk-daily-deduct" type="number" min="0" max="8" step="0.25" inputmode="decimal" value="0"></label>'+
     '<label class="field"><span>سبب الخصم (اختياري)</span><input id="bulk-daily-note" maxlength="160"></label>'+
     '<p class="sub">الموظف الذي له تسجيل لنفس اليوم لن يتكرر عليه السجل.</p>',
     'تسجيل للمجموعة',()=>{
       const date=document.getElementById('bulk-daily-date').value;
-      const deduct=Math.max(0,Number(document.getElementById('bulk-daily-deduct').value)||0);
+      const deductHours=Math.max(0,Number(document.getElementById('bulk-daily-deduct').value)||0);
+      if(deductHours>8){toast('خصم الوقت أكبر من 8 ساعات');return;}
+      const deduct=Math.round(deductHours*60);
       const note=document.getElementById('bulk-daily-note').value.trim();
       if(!date||date>today){toast('اختار تاريخًا صحيحًا');return;}
       let changed=0,skipped=0;
@@ -1351,11 +1405,13 @@ function addDailyRecord(e){
   showModal('تسجيل يومية',
     '<label class="field"><span>التاريخ</span><input id="daily-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
     '<p class="sub">الوقت الافتراضي لليوم كامل: ٨ صباحًا إلى ٥ مساءً، وبحسب التقرير = ٨ ساعات عمل.</p>'+
-    '<label class="field"><span>خصم وقت بالدقائق (اختياري)</span><input id="daily-deduct" type="number" min="0" step="1" inputmode="numeric" value="0"></label>'+
+    '<label class="field"><span>خصم وقت بالساعات (اختياري)</span><input id="daily-deduct" type="number" min="0" max="8" step="0.25" inputmode="decimal" value="0"></label>'+
     '<label class="field"><span>سبب الخصم (اختياري)</span><input id="daily-deduct-note" maxlength="160"></label>',
     'تسجيل اليوم',()=>{
       const date=document.getElementById('daily-date').value;
-      const deduct=Math.max(0,Number(document.getElementById('daily-deduct').value)||0);
+      const deductHours=Math.max(0,Number(document.getElementById('daily-deduct').value)||0);
+      if(deductHours>8){toast('خصم الوقت أكبر من 8 ساعات');return;}
+      const deduct=Math.round(deductHours*60);
       if(!date || date>dayKey(new Date())){toast('اختار تاريخًا صحيحًا');return;}
       if(e.days[date]&&!e.days[date].p){toast('يوجد تسجيل لهذا اليوم');return;}
       const key=e.days[date]&&e.days[date].p?date+'~'+Date.now():date;
@@ -2621,6 +2677,20 @@ app.addEventListener('click',event=>{
   }
   if(action==='open-daily'){renderDailyHome();return;}
   if(action==='open-over'){renderOverHome();return;}
+  if(action==='toggle-over-select'){
+    overBulkSelectMode=!overBulkSelectMode;
+    selectedOverEmployeeIds.clear();
+    renderOverHome(document.getElementById('over-search')?.value||'',false);
+    return;
+  }
+  if(action==='toggle-over-selection'){
+    const eid=Number(button.dataset.id);
+    if(selectedOverEmployeeIds.has(eid))selectedOverEmployeeIds.delete(eid);
+    else selectedOverEmployeeIds.add(eid);
+    renderOverHome(document.getElementById('over-search')?.value||'',false);
+    return;
+  }
+  if(action==='bulk-over-record'){bulkOverRecordForm();return;}
   if(action==='add-over-employee'){addOverEmployee();return;}
   if(action==='over-detail'){renderOverDetail(id);return;}
   if(action==='add-over-record'){
@@ -2806,6 +2876,12 @@ app.addEventListener('change',event=>{
     if(input.checked)selectedDailyEmployeeIds.add(id);
     else selectedDailyEmployeeIds.delete(id);
     renderDailyHome(document.getElementById('daily-search')?.value||'');
+  }
+  if(input.matches('[data-over-select]')){
+    const id=Number(input.dataset.overSelect);
+    if(input.checked)selectedOverEmployeeIds.add(id);
+    else selectedOverEmployeeIds.delete(id);
+    renderOverHome(document.getElementById('over-search')?.value||'',false);
   }
 });
 modalRoot.addEventListener('click',event=>{
