@@ -105,6 +105,15 @@ h2{font-size:18px;margin:26px 0 13px;font-weight:800}
 .section-title{display:flex;align-items:center;justify-content:space-between;margin:11px 2px 12px}
 .section-title h2{margin:0}
 .section-title .sub{font-weight:700}
+.production-options{display:flex;align-items:center;gap:8px}
+.production-options-menu{margin:-4px 0 12px;padding:8px;border:1px solid #ffffff12;border-radius:16px;
+  background:linear-gradient(145deg,#243441,var(--card));box-shadow:0 10px 24px #0005}
+.production-options-menu button{width:100%;min-height:48px;border:0;border-radius:12px;
+  background:transparent;color:var(--ink);text-align:right;font-weight:800;padding:10px 12px}
+.production-options-menu button:active{background:var(--accbg)}
+.prod-lines{display:grid;gap:10px}
+.prod-line{padding:12px;border:1px solid #ffffff12;border-radius:16px;background:#101c27}
+.prod-line .remove-prod-line{min-height:40px;margin-top:8px;background:var(--dangerbg);color:var(--danger)}
 button,input,textarea,select{font:inherit}
 button{color:inherit}
 button{transition:transform .16s ease,opacity .16s ease,background .16s ease,border-color .16s ease,box-shadow .16s ease}
@@ -237,13 +246,14 @@ const STORE = 'records';
 const RECORD_KEY = 'app';
 const LEGACY_KEY = 'att_v1';
 
-let db = { emps: [], next: 1, prodEmps: [], prodNext: 1, dailyEmps: [], dailyNext: 1 };
+let db = { emps: [], next: 1, prodEmps: [], prodNext: 1, productionItems: [], productionItemNext: 1, dailyEmps: [], dailyNext: 1 };
 let idb = null;
 let currentEmployeeId = null;
 let productionEmployeeId = null;
 let dailyEmployeeId = null;
 let activeSection = 'landing';
 let adminMenuOpen = false;
+let productionMenuOpen=false;
 let bulkSelectMode = false;
 let selectedEmployeeIds = new Set();
 let dailyBulkSelectMode=false;
@@ -730,6 +740,11 @@ function normalizeData(value){
       days: e.days && typeof e.days === 'object' ? e.days : {},
       hist: Array.isArray(e.hist) ? e.hist : []
     })),
+    productionItems:Array.isArray(value.productionItems)?value.productionItems.map((item,i)=>({
+      id:Number(item.id)||i+1,
+      name:String(item.name||'').trim(),
+      price:Math.max(0,Number(item.price)||0)
+    })).filter(item=>item.name):[],
     prodEmps: Array.isArray(value.prodEmps)?value.prodEmps.map((e,i)=>({
       id: Number(e.id)||i+1,
       name: String(e.name||'موظف إنتاج').trim(),
@@ -757,6 +772,11 @@ function normalizeData(value){
       ...((Array.isArray(value.dailyEmps)?value.dailyEmps:[]).map(e=>(Number(e.id)||0)+1)),
       1
     ),
+    productionItemNext:Math.max(
+      Number(value.productionItemNext)||1,
+      ...((Array.isArray(value.productionItems)?value.productionItems.map((x,i)=>Number(x.id)||i+1):[]).map(id=>id+1)),
+      1
+    ),
     next: Math.max(Number(value.next)||1, ...value.emps.map(e=>(Number(e.id)||0)+1), 1)
   };
   return normalized;
@@ -779,7 +799,7 @@ async function initialize(){
         persist();
         toast('تم نقل بياناتك القديمة إلى التخزين المحلي الجديد');
       }else{
-        db = {emps:[],next:1,prodEmps:[],prodNext:1,dailyEmps:[],dailyNext:1};
+        db = {emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1};
         persist();
       }
     }
@@ -954,6 +974,8 @@ function renderHome(filterText='',focusSearch=true){
 function ensureProductionData(){
   if(!Array.isArray(db.prodEmps))db.prodEmps=[];
   if(!db.prodNext)db.prodNext=1;
+  if(!Array.isArray(db.productionItems))db.productionItems=[];
+  if(!db.productionItemNext)db.productionItemNext=1;
 }
 function getProductionEmployee(id){
   ensureProductionData();
@@ -1172,7 +1194,9 @@ function renderProductionHome(filterText=''){
   ensureProductionData();
   const q=filterText.trim().toLowerCase();
   const list=db.prodEmps.filter(e=>e.name.toLowerCase().includes(q));
-  let html='<div class="top"><button class="back" data-action="open-landing">‹ الرئيسية</button></div>'+
+  let html='<div class="top"><button class="back" data-action="open-landing">‹ الرئيسية</button>'+
+    '<button class="back production-options" data-action="toggle-production-menu" aria-label="خيارات الإنتاج">⋯</button></div>'+
+    (productionMenuOpen?'<div class="production-options-menu"><button data-action="open-production-items">إدارة الأصناف والأسعار</button></div>':'')+
     '<h1>الإنتاج</h1>'+
     '<label class="field"><input class="search" id="production-search" placeholder="ابحث عن موظف إنتاج..." value="'+esc(filterText)+'"></label>'+
     '<div class="section-title"><h2>الموظفين</h2><span class="sub">'+db.prodEmps.length+' موظف</span></div>'+
@@ -1206,6 +1230,38 @@ function addProductionEmployee(){
       toast('تمت إضافة موظف الإنتاج');
     });
 }
+function openProductionItems(){
+  ensureProductionData();
+  const items=db.productionItems.slice().sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+  let list=items.length?'':'<div class="sub" style="padding:8px 0">لا توجد أصناف مسجلة بعد</div>';
+  items.forEach(item=>{
+    list+='<div class="prod-history" style="padding:10px"><div class="dayhead"><span>'+esc(item.name)+'</span><span class="prod-card-total">'+money(item.price)+'</span></div>'+
+      '<button class="b danger" data-action="delete-production-item" data-item-id="'+item.id+'" style="width:100%;min-height:40px">حذف الصنف</button></div>';
+  });
+  showModal('أصناف الإنتاج والأسعار',
+    list+
+    '<label class="field"><span>اسم الصنف</span><input id="prod-catalog-name" maxlength="100" placeholder="مثال: قميص، بنطلون"></label>'+
+    '<label class="field"><span>سعر الدستة</span><input id="prod-catalog-price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></label>',
+    'إضافة الصنف',()=>{
+      const name=document.getElementById('prod-catalog-name').value.trim();
+      const price=parseArabicNumber(document.getElementById('prod-catalog-price').value);
+      if(!name){toast('اكتب اسم الصنف');return;}
+      if(!(price>=0)){toast('أدخل سعرًا صحيحًا');return;}
+      const existing=db.productionItems.find(item=>item.name.trim().toLowerCase()===name.toLowerCase());
+      if(existing){existing.name=name;existing.price=price;toast('تم تحديث سعر الصنف');}
+      else{db.productionItems.push({id:db.productionItemNext++,name,price});toast('تمت إضافة الصنف');}
+      persist();
+      modalRoot.innerHTML='';
+      openProductionItems();
+    });
+}
+function parseArabicNumber(value){
+  let text=String(value??'').trim()
+    .replace(/[٠-٩]/g,character=>'٠١٢٣٤٥٦٧٨٩'.indexOf(character));
+  if(text.includes(',')&&!text.includes('.'))text=text.replace(',', '.');
+  text=text.replace(/[٬]/g,'');
+  return text ? Number(text) : 0;
+}
 function productionAdvanceForm(e){
   showModal('سلفة موظف الإنتاج',
     '<label class="field"><span>التاريخ</span><input id="prod-advance-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
@@ -1219,25 +1275,76 @@ function productionAdvanceForm(e){
       persist();modalRoot.innerHTML='';renderProductionDetail(e.id);toast('تم تسجيل السلفة');
     });
 }
+function productionLineHtml(index){
+  return '<div class="prod-line" data-prod-line>'+
+    '<label class="field"><span>الصنف</span><input class="prod-item" list="production-item-options" maxlength="100" placeholder="اختر أو اكتب الصنف"></label>'+
+    '<div class="row"><label class="field grow"><span>عدد الدستة</span><input class="prod-bundles" type="text" inputmode="decimal" placeholder="مثال: 2.5"></label>'+
+    '<label class="field grow"><span>السعر للدستة</span><input class="prod-price" type="text" inputmode="decimal" placeholder="0.00"></label></div>'+
+    (index?'<button type="button" class="b remove-prod-line" data-remove-prod-line>حذف السطر</button>':'')+
+    '</div>';
+}
+function bindProductionLine(line){
+  const itemInput=line.querySelector('.prod-item');
+  const priceInput=line.querySelector('.prod-price');
+  itemInput.addEventListener('input',()=>{
+    const catalogItem=db.productionItems.find(item=>item.name.trim().toLowerCase()===itemInput.value.trim().toLowerCase());
+    if(catalogItem&&!priceInput.value)priceInput.value=String(catalogItem.price);
+  });
+  itemInput.addEventListener('change',()=>{
+    const catalogItem=db.productionItems.find(item=>item.name.trim().toLowerCase()===itemInput.value.trim().toLowerCase());
+    if(catalogItem)priceInput.value=String(catalogItem.price);
+  });
+  const remove=line.querySelector('[data-remove-prod-line]');
+  if(remove)remove.addEventListener('click',()=>{
+    line.remove();
+  });
+}
 function productionRecordForm(e){
-  showModal('إضافة إنتاج',
+  ensureProductionData();
+  const catalog=db.productionItems.slice().sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+  showModal('إضافة إنتاج اليوم',
     '<label class="field"><span>التاريخ</span><input id="prod-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
-    '<label class="field"><span>الصنف</span><input id="prod-item" maxlength="100" placeholder="اسم الصنف"></label>'+
-    '<div class="row"><label class="field grow"><span>عدد الدستة</span><input id="prod-bundles" type="number" min="0" step="1" inputmode="numeric"></label>'+
-    '<label class="field grow"><span>السعر للدسته</span><input id="prod-price" type="number" min="0" step="0.01" inputmode="decimal"></label></div>',
-    'حفظ الإنتاج',()=>{
+    '<datalist id="production-item-options">'+catalog.map(item=>'<option value="'+esc(item.name)+'"></option>').join('')+'</datalist>'+
+    '<div id="prod-lines" class="prod-lines">'+productionLineHtml(0)+'</div>'+
+    '<button class="b ghost" id="add-prod-line" style="width:100%;margin-top:10px">+ إضافة صنف آخر</button>',
+    'حفظ كل الأصناف',()=>{
       const date=document.getElementById('prod-date').value;
-      const item=document.getElementById('prod-item').value.trim();
-      const bundles=Number(document.getElementById('prod-bundles').value)||0;
-      const price=Number(document.getElementById('prod-price').value)||0;
-      if(!date || date>dayKey(new Date()) || !item || bundles<=0 || price<0){toast('أدخل التاريخ والصنف وعدد الدستات والسعر');return;}
+      if(!date||date>dayKey(new Date())){toast('اختار تاريخًا صحيحًا');return;}
+      const records=[];
+      let lineNumber=0;
+      let invalid=false;
+      document.querySelectorAll('[data-prod-line]').forEach(line=>{
+        lineNumber++;
+        const item=line.querySelector('.prod-item').value.trim();
+        const bundles=parseArabicNumber(line.querySelector('.prod-bundles').value);
+        const price=parseArabicNumber(line.querySelector('.prod-price').value);
+        if(!item&&!bundles&&!line.querySelector('.prod-bundles').value&&!line.querySelector('.prod-price').value)return;
+        if(!item||!(bundles>0)||!(price>=0)){
+          invalid=true;
+          return;
+        }
+        records.push({id:Date.now()+records.length,date,item,bundles,price,total:bundles*price});
+      });
+      if(invalid){toast('راجع الصنف والكمية والسعر في كل السطور');return;}
+      if(!records.length){toast('أدخل صنفًا واحدًا على الأقل');return;}
       e.items=e.items||[];
-      e.items.unshift({id:Date.now(),date,item,bundles,price,total:bundles*price});
+      records.forEach(record=>{
+        e.items.unshift(record);
+        const existing=db.productionItems.find(item=>item.name.trim().toLowerCase()===record.item.trim().toLowerCase());
+        if(existing)existing.price=record.price;
+        else db.productionItems.push({id:db.productionItemNext++,name:record.item,price:record.price});
+      });
       persist();
       modalRoot.innerHTML='';
       renderProductionDetail(e.id);
-      toast('تم حفظ سجل الإنتاج');
+      toast('تم حفظ '+records.length+' صنف');
     });
+  document.getElementById('add-prod-line').onclick=()=>{
+    const container=document.getElementById('prod-lines');
+    container.insertAdjacentHTML('beforeend',productionLineHtml(container.children.length));
+    bindProductionLine(container.lastElementChild);
+  };
+  document.querySelectorAll('[data-prod-line]').forEach(bindProductionLine);
 }
 function renderProductionDetail(id){
   activeSection='production';
@@ -1808,6 +1915,10 @@ function mergeImportedData(imported){
     });
   });
   ensureProductionData();
+  (incoming.productionItems||[]).forEach(source=>{
+    const target=db.productionItems.find(item=>item.name.trim().toLowerCase()===source.name.trim().toLowerCase());
+    if(!target)db.productionItems.push({...source,id:db.productionItemNext++});
+  });
   incoming.prodEmps.forEach(source=>{
     let target=db.prodEmps.find(e=>e.name.trim()===source.name.trim());
     if(!target){
@@ -2197,7 +2308,7 @@ function clearAll(){
   if(!confirm('مسح جميع الموظفين والسجلات نهائيًا من هذا المتصفح؟ صدّر نسخة احتياطية أولًا إن احتجت بياناتك.'))return;
   if(!confirm('تأكيد أخير: لا يمكن التراجع عن المسح.'))return;
   firebaseClearPending=true;
-  db={emps:[],next:1,prodEmps:[],prodNext:1,dailyEmps:[],dailyNext:1};persist();renderLanding();toast('تم مسح البيانات');
+  db={emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1};persist();renderLanding();toast('تم مسح البيانات');
 }
 let edgeSwipeStart=null;
 document.addEventListener('touchstart',(event)=>{
@@ -2245,6 +2356,24 @@ app.addEventListener('click',event=>{
   if(action==='open-landing'){renderLanding();return;}
   if(action==='open-attendance'){renderHome();return;}
   if(action==='open-production'){renderProductionHome();return;}
+  if(action==='toggle-production-menu'){
+    productionMenuOpen=!productionMenuOpen;
+    renderProductionHome(document.getElementById('production-search')?.value||'',false);
+    return;
+  }
+  if(action==='open-production-items'){productionMenuOpen=false;openProductionItems();return;}
+  if(action==='delete-production-item'){
+    const itemId=Number(button.dataset.itemId);
+    const item=(db.productionItems||[]).find(x=>Number(x.id)===itemId);
+    if(item&&confirm('حذف الصنف "'+item.name+'" من قائمة الأصناف؟')){
+      db.productionItems=db.productionItems.filter(x=>Number(x.id)!==itemId);
+      persist();
+      modalRoot.innerHTML='';
+      openProductionItems();
+      toast('تم حذف الصنف');
+    }
+    return;
+  }
   if(action==='open-daily'){renderDailyHome();return;}
   if(action==='toggle-daily-select'){
     dailyBulkSelectMode=!dailyBulkSelectMode;
