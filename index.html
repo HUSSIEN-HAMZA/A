@@ -888,7 +888,7 @@ function renderHome(filterText='',focusSearch=true){
   });
   if(bulkSelectMode){
     html+='<div class="bulk-bar"><span class="sub">تم تحديد '+selectedEmployeeIds.size+' موظف</span>'+
-      '<button class="b" data-action="bulk-attendance" '+(selectedEmployeeIds.size?'':'disabled')+'>تسجيل حضور المجموعة</button></div>';
+      '<button class="b" data-action="bulk-attendance" '+(selectedEmployeeIds.size?'':'disabled')+'>'+bulkAttendanceLabel()+'</button></div>';
   }
   app.innerHTML=html;
   const search=document.getElementById('search');
@@ -1732,18 +1732,46 @@ function reportRows(e,start,end){
     '<tr class="total"><td colspan="6">ما يعادل '+reportDaysText(totalHours)+'</td></tr>';
   return {rows,totalHours,totalAdvances};
 }
+function bulkAttendanceLabel(){
+  const employees=db.emps.filter(e=>selectedEmployeeIds.has(Number(e.id)));
+  const today=dayKey(new Date());
+  let hasCheckIn=false, hasCheckOut=false;
+  employees.forEach(e=>{
+    const o=e.days && e.days[today];
+    if(o && (o.status==='absent'||o.status==='leave'))return;
+    if(o && o.in && !o.out)hasCheckOut=true;
+    else if(!o || (!o.in && !o.out))hasCheckIn=true;
+  });
+  if(hasCheckOut&&!hasCheckIn)return 'تسجيل انصراف للمجموعة';
+  if(hasCheckIn&&!hasCheckOut)return 'تسجيل حضور للمجموعة';
+  return 'تسجيل حضور / انصراف للمجموعة';
+}
 function bulkAttendanceForm(){
   const employees=db.emps.filter(e=>selectedEmployeeIds.has(Number(e.id)));
   if(!employees.length){toast('حدد موظفًا واحدًا على الأقل');return;}
   const now=new Date();
   const clock=pad(now.getHours())+':'+pad(now.getMinutes());
-  showModal('تسجيل حضور للمجموعة',
+  const today=dayKey(now);
+  const actionCounts={in:0,out:0,done:0,blocked:0};
+  employees.forEach(e=>{
+    const o=e.days[today];
+    if(o && (o.status==='absent'||o.status==='leave'))actionCounts.blocked++;
+    else if(o && o.in && !o.out)actionCounts.out++;
+    else if(o && o.out)actionCounts.done++;
+    else actionCounts.in++;
+  });
+  const title=actionCounts.out && !actionCounts.in?'تسجيل انصراف للمجموعة':
+    actionCounts.in && !actionCounts.out?'تسجيل حضور للمجموعة':'تسجيل حضور وانصراف للمجموعة';
+  const submitLabel=actionCounts.out && !actionCounts.in?'تسجيل الانصراف':
+    actionCounts.in && !actionCounts.out?'تسجيل الحضور':'تسجيل الوقت';
+  const defaultOut=actionCounts.out?' value="'+clock+'"':'';
+  showModal(title,
     '<p class="sub">الموظفون المحددون: '+employees.map(e=>esc(e.name)).join('، ')+'</p>'+
     '<label class="field"><span>التاريخ</span><input id="bulk-date" type="date" max="'+dayKey(now)+'" value="'+dayKey(now)+'"></label>'+
     '<div class="row"><label class="field grow"><span>ميعاد الحضور</span><input id="bulk-in" type="time" value="'+clock+'"></label>'+
-    '<label class="field grow"><span>ميعاد الانصراف (اختياري)</span><input id="bulk-out" type="time"></label></div>'+
-    '<p class="sub">اترك ميعاد الانصراف فارغًا لو هتسجله لاحقًا.</p>',
-    'تسجيل المجموعة',()=>{
+    '<label class="field grow"><span>ميعاد الانصراف (اختياري)</span><input id="bulk-out" type="time"'+defaultOut+'></label></div>'+
+    '<p class="sub">سيتم تطبيق الحضور للموظفين الغير مسجلين، والانصراف للموظفين المسجلين حضورًا.</p>',
+    submitLabel,()=>{
       const date=document.getElementById('bulk-date').value;
       const inTime=document.getElementById('bulk-in').value;
       const outTime=document.getElementById('bulk-out').value;
@@ -1752,32 +1780,47 @@ function bulkAttendanceForm(){
       const inStamp=timestamp(inTime);
       let outStamp=timestamp(outTime);
       if(outStamp && outStamp<=inStamp)outStamp+=86400000;
-      const batchId=Date.now();
-      const targets=employees.map(e=>({
-        employee:e,
-        key:e.days[date] && e.days[date].p ? date+'~'+batchId : date
-      }));
-      const conflicts=targets.filter(({employee,key})=>{
-        const existing=employee.days[key];
-        return existing && (existing.p || existing.in || existing.out || existing.status);
-      });
-      if(conflicts.length){
-        toast('يوجد سجل مسبق في هذا التاريخ لـ: '+conflicts.map(item=>item.employee.name).join('، '));
-        return;
-      }
-      targets.forEach(({employee,key})=>{
-        const existing=employee.days[key] || {};
-        existing.in=inStamp;
-        if(outStamp)existing.out=outStamp;
-        employee.days[key]=existing;
+      let changed=0, skipped=0;
+      employees.forEach(employee=>{
+        if(!employee.days)employee.days={};
+        let key=date;
+        let existing=employee.days[key];
+        if(existing && existing.p){
+          key=date+'~'+Date.now();
+          existing=undefined;
+        }
+        if(existing && (existing.status==='absent'||existing.status==='leave')){
+          skipped++;
+          return;
+        }
+        if(existing && existing.in && !existing.out){
+          if(!outStamp){skipped++;return;}
+          existing.out=outStamp;
+          employee.days[key]=existing;
+          changed++;
+          touchEmployee(employee);
+          return;
+        }
+        if(existing && existing.out){
+          skipped++;
+          return;
+        }
+        const record=existing || {};
+        record.in=inStamp;
+        employee.days[key]=record;
+        changed++;
         touchEmployee(employee);
       });
+      if(!changed){
+        toast('لا يوجد موظف يحتاج تسجيلًا جديدًا');
+        return;
+      }
       persist();
       selectedEmployeeIds.clear();
       bulkSelectMode=false;
       modalRoot.innerHTML='';
       renderHome();
-      toast('تم تسجيل الحضور للمجموعة');
+      toast(skipped?'تم تسجيل '+changed+' موظفًا، وتخطي '+skipped:'تم تسجيل '+changed+' موظفًا');
     });
 }
 function settleDaily(e){
