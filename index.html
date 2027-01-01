@@ -291,6 +291,7 @@ const END_DAY_REMINDER_HOUR=21;
 let endDayReminderTimer=null;
 const GOOGLE_CLIENT_ID_KEY = 'attendance_google_client_id';
 const GOOGLE_BACKUP_TIME_KEY = 'attendance_google_backup_time';
+const GOOGLE_BACKUP_ERROR_KEY = 'attendance_google_backup_error';
 const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 let googleTokenClient = null;
 let googleTokenClientId = '';
@@ -971,6 +972,24 @@ function renderLanding(){
   const reminderEnabled=endDayReminderEnabled();
   const reminderButton='<button class="b '+(reminderEnabled?'danger':'ghost')+'" data-action="end-day-reminder-toggle">'+
     (reminderEnabled?'إيقاف تنبيه نهاية اليوم':'تفعيل تنبيه نهاية اليوم المجاني')+'</button>';
+  let driveClientId='',lastBackup=0,lastBackupError=0;
+  try{
+    driveClientId=localStorage.getItem(GOOGLE_CLIENT_ID_KEY)||'';
+    lastBackup=Number(localStorage.getItem(GOOGLE_BACKUP_TIME_KEY))||0;
+    lastBackupError=Number(localStorage.getItem(GOOGLE_BACKUP_ERROR_KEY))||0;
+  }catch(error){}
+  let backupTitle='النسخ الاحتياطي';
+  let backupText='النسخ التلقائي غير مربوط. نزّل نسخة JSON يدويًا أو اربط Google Drive.';
+  if(driveClientId&&lastBackupError){
+    backupTitle='تعذّر آخر نسخ تلقائي';
+    backupText='آخر محاولة فاشلة: '+new Date(lastBackupError).toLocaleString('ar-EG')+' · أعد ربط Google Drive أو نزّل نسخة يدويًا.';
+  }else if(driveClientId&&lastBackup){
+    backupTitle='النسخ التلقائي مفعّل';
+    backupText='آخر نسخة ناجحة على Google Drive: '+new Date(lastBackup).toLocaleString('ar-EG');
+  }else if(driveClientId){
+    backupTitle='النسخ التلقائي مفعّل';
+    backupText='لم تُسجّل نسخة ناجحة بعد. افتح الإعدادات لربط Google Drive وحفظ أول نسخة.';
+  }
   if(firebaseUser){
     syncText='متصل كمستخدم: '+firebaseUser.email;
     if(cloudSyncStatus==='syncing')syncText+=' · جارٍ المزامنة';
@@ -1004,7 +1023,13 @@ function renderLanding(){
         '<div class="bar" style="margin-bottom:0">'+reminderButton+'</div></div>'+
     '<div class="sync-card compact"><div class="row"><div class="sync-status"><span class="sync-status-dot '+syncClass+'"></span><div><strong>المزامنة السحابية</strong>'+
       '<div class="sub">'+esc(syncText)+'</div></div></div></div>'+
-      '<div class="bar" style="margin-bottom:0">'+syncButton+'</div></div>';
+      '<div class="bar" style="margin-bottom:0">'+syncButton+'</div></div>'+
+    '<div class="sync-card compact"><div><strong>'+esc(backupTitle)+'</strong><div class="sub">'+esc(backupText)+'</div></div>'+
+      '<div class="bar" style="margin-bottom:0;flex-wrap:wrap">'+
+        '<button class="b ghost" data-action="backup">تنزيل نسخة JSON</button>'+
+        '<button class="b ghost" data-action="restore">استعادة نسخة</button>'+
+        '<button class="b" data-action="google-drive-setup">إعداد Google Drive</button>'+
+      '</div></div>';
 }
 function renderHome(filterText='',focusSearch=true){
   activeSection='attendance';
@@ -2144,7 +2169,9 @@ async function uploadGoogleBackup(token){
         {method:'PATCH',headers:{'Content-Type':'application/json'},body:content});
     }
     localStorage.setItem(GOOGLE_BACKUP_TIME_KEY,String(Date.now()));
+    localStorage.removeItem(GOOGLE_BACKUP_ERROR_KEY);
     googleAutoRetryBlocked=false;
+    if(activeSection==='landing')renderLanding();
     return true;
   }finally{
     googleBackupBusy=false;
@@ -2162,7 +2189,9 @@ function scheduleGoogleChangeBackup(){
       await uploadGoogleBackup(token);
       googleAutoRetryBlocked=false;
     }catch(error){
-      // لا نعرض نافذة مزعجة؛ يبقى النسخ اليدوي متاحًا عند الحاجة.
+      try{localStorage.setItem(GOOGLE_BACKUP_ERROR_KEY,String(Date.now()));}catch(storageError){}
+      googleAutoRetryBlocked=true;
+      if(activeSection==='landing')renderLanding();
     }
   },45000);
 }
@@ -2189,6 +2218,7 @@ function googleDriveSetup(){
         modalRoot.innerHTML='';
         toast('تم ربط Google Drive وحفظ النسخة');
       }catch(error){
+        try{localStorage.setItem(GOOGLE_BACKUP_ERROR_KEY,String(Date.now()));}catch(storageError){}
         toast(error.message||'تعذر حفظ النسخة على Google Drive');
       }
     });
@@ -2233,6 +2263,8 @@ function startGoogleBackupScheduler(){
       toast('تم تحديث النسخة الاحتياطية على Google Drive');
     }catch(error){
       googleAutoRetryBlocked=true;
+      try{localStorage.setItem(GOOGLE_BACKUP_ERROR_KEY,String(Date.now()));}catch(storageError){}
+      if(activeSection==='landing')renderLanding();
       toast('أعد ربط Google Drive لاستكمال النسخ التلقائي');
     }
   };
