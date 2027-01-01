@@ -300,6 +300,7 @@ let googleBackupBusy = false;
 let googleAutoRetryBlocked = false;
 let googleBackupTimer = null;
 let googleBackupCheckHandler = null;
+let googleChangeBackupTimer = null;
 
 const AR_DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
@@ -524,6 +525,7 @@ function persist(skipCloud=false){
     tx.objectStore(STORE).put({key:RECORD_KEY,data:db});
     tx.onerror = ()=>toast('تعذر حفظ البيانات. صدّر نسخة احتياطية.');
     if(!skipCloud)scheduleFirebaseWrite();
+    if(!skipCloud)scheduleGoogleChangeBackup();
   }catch(e){ toast('تعذر حفظ البيانات. صدّر نسخة احتياطية.'); }
 }
 function firebaseStateRef(){
@@ -2118,12 +2120,31 @@ async function uploadGoogleBackup(token){
     googleBackupBusy=false;
   }
 }
+function scheduleGoogleChangeBackup(){
+  let clientId='';
+  try{clientId=localStorage.getItem(GOOGLE_CLIENT_ID_KEY)||'';}catch(e){}
+  if(!clientId||googleAutoRetryBlocked||googleBackupBusy)return;
+  if(googleChangeBackupTimer)clearTimeout(googleChangeBackupTimer);
+  googleChangeBackupTimer=setTimeout(async()=>{
+    if(document.visibilityState==='hidden'||googleBackupBusy)return;
+    try{
+      const token=await requestGoogleAccessToken(clientId,'');
+      await uploadGoogleBackup(token);
+      googleAutoRetryBlocked=false;
+    }catch(error){
+      // لا نعرض نافذة مزعجة؛ يبقى النسخ اليدوي متاحًا عند الحاجة.
+    }
+  },45000);
+}
 function googleDriveSetup(){
   let clientId='';
   try{clientId=localStorage.getItem(GOOGLE_CLIENT_ID_KEY)||'';}catch(e){}
+  const lastBackup=Number(localStorage.getItem(GOOGLE_BACKUP_TIME_KEY))||0;
+  const lastText=lastBackup?'آخر نسخة محفوظة: '+new Date(lastBackup).toLocaleString('ar-EG'): 'لم تتم نسخة محفوظة بعد';
   showModal('النسخ الاحتياطي على Google Drive',
-    '<div class="note">يتم حفظ نسخة من بياناتك في Google Drive كل ٢٤ ساعة أثناء فتح الموقع. '+
+    '<div class="note">يتم حفظ نسخة من بياناتك على Google Drive بعد التعديل خلال ٤٥ ثانية، وكل ٢٤ ساعة كنسخة دورية. '+
     'أدخل OAuth Client ID الخاص بتطبيق الويب بعد تفعيل Google Drive API. لا تضع Client Secret هنا.</div>'+
+    '<div class="sub" style="margin:8px 0">'+esc(lastText)+'</div>'+
     '<label class="field"><span>Google OAuth Client ID</span><input id="google-client-id" dir="ltr" value="'+esc(clientId)+'" placeholder="xxxxx.apps.googleusercontent.com"></label>'+
     '<p class="sub">في إعداد OAuth أضف عنوان الموقع الحالي ضمن Authorized JavaScript origins. أول ربط يحتاج موافقتك على Google Drive.</p>'+
     '<button class="b ghost" type="button" id="google-restore" style="width:100%;margin-top:8px">استعادة النسخة من Google Drive</button>',
@@ -2149,11 +2170,11 @@ function googleDriveSetup(){
       const token=await requestGoogleAccessToken(id,'consent');
       const file=await googleBackupFile(token);
       if(!file){toast('لا توجد نسخة محفوظة على Google Drive');return;}
-      if(!confirm('سيتم استبدال البيانات الحالية بالنسخة المحفوظة في Google Drive. هل تريد المتابعة؟'))return;
+      if(!confirm('سيتم دمج النسخة المحفوظة مع بياناتك الحالية دون حذف السجلات الموجودة. هل تريد المتابعة؟'))return;
       const response=await googleDriveRequest(token,
         'https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(file.id)+'?alt=media');
       const payload=await response.json();
-      db=normalizeData(payload.data||payload);
+      const merged=mergeImportedData(payload.data||payload);
       persist();
       modalRoot.innerHTML='';
       renderLanding();
