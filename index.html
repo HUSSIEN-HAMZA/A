@@ -1683,6 +1683,7 @@ function renderManufacturingCustomerDetail(id){
         '<button class="b danger" data-action="delete-manufacturing-payment" data-payment-id="'+payment.id+'" style="width:100%;min-height:42px">حذف المبلغ</button></div>';
     });
   }
+  html+='<hr><div class="bar"><button class="b danger" data-action="delete-manufacturing-customer">حذف العميل وكل سجلاته</button></div>';
   app.innerHTML=html;
 }
 function getDailyEmployee(id){
@@ -3651,6 +3652,19 @@ app.addEventListener('click',event=>{
   }
   if(action==='add-manufacturing-customer'){addManufacturingCustomer();return;}
   if(action==='manufacturing-customer-detail'){manufacturingCustomerId=id;renderManufacturingCustomerDetail(id);return;}
+  if(action==='delete-manufacturing-customer'){
+    const customer=getManufacturingCustomer(manufacturingCustomerId);
+    if(!customer)return;
+    if(!confirm('حذف العميل "'+customer.name+'" وكل سجلاته ومدفوعاته من '+manufacturingTitle(manufacturingType)+'؟'))return;
+    if(!confirm('تأكيد أخير: لا يمكن التراجع عن حذف العميل.'))return;
+    const group=db.manufacturing[manufacturingType];
+    group.customers=group.customers.filter(value=>Number(value.id)!==Number(customer.id));
+    manufacturingCustomerId=null;
+    persist();
+    renderManufacturingHome();
+    toast('تم حذف العميل وكل بياناته');
+    return;
+  }
   if(action==='manufacturing-back-customers'){manufacturingCustomerId=null;renderManufacturingHome();return;}
   if(action==='add-manufacturing-record'){
     const customer=getManufacturingCustomer(manufacturingCustomerId);
