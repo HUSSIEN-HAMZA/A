@@ -248,7 +248,7 @@ const STORE = 'records';
 const RECORD_KEY = 'app';
 const LEGACY_KEY = 'att_v1';
 
-let db = { emps: [], next: 1, prodEmps: [], prodNext: 1, productionItems: [], productionItemNext: 1, dailyEmps: [], dailyNext: 1, overEmps: [], overNext: 1 };
+let db = { emps: [], next: 1, prodEmps: [], prodNext: 1, productionItems: [], productionItemNext: 1, dailyEmps: [], dailyNext: 1, overEmps: [], overNext: 1, overDeletedNames: [] };
 let idb = null;
 let currentEmployeeId = null;
 let productionEmployeeId = null;
@@ -608,6 +608,33 @@ function scheduleFirebaseWrite(){
   cloudSyncStatus='syncing';
   cloudWriteTimer=setTimeout(()=>uploadFirebaseState(),700);
 }
+function mergeOverEmployees(localEmployees,remoteEmployees){
+  const merged=new Map();
+  const deleted=new Set((db.overDeletedNames||[]).map(String));
+  (remoteEmployees||[]).forEach(employee=>{
+    if(employee&&employee.name&&!deleted.has(String(employee.name).trim()))merged.set(String(employee.name).trim(),JSON.parse(JSON.stringify(employee)));
+  });
+  (localEmployees||[]).forEach(employee=>{
+    if(!employee||!employee.name)return;
+    const name=String(employee.name).trim();
+    if(deleted.has(name))return;
+    const remote=merged.get(name);
+    if(remote){
+      const remoteDays=remote.days&&typeof remote.days==='object'?remote.days:{};
+      const localDays=employee.days&&typeof employee.days==='object'?employee.days:{};
+      merged.set(name,{
+        ...employee,
+        ...remote,
+        days:{...localDays,...remoteDays},
+        advances:(remote.advances&&remote.advances.length)?remote.advances:(employee.advances||[]),
+        hist:(remote.hist&&remote.hist.length)?remote.hist:(employee.hist||[])
+      });
+    }else{
+      merged.set(name,JSON.parse(JSON.stringify(employee)));
+    }
+  });
+  return [...merged.values()];
+}
 function applyFirebaseState(remote,force=false){
   if(!remote||!remote.data)return;
   const remoteUpdated=firebaseUpdatedMillis(remote.updatedAt);
@@ -615,7 +642,11 @@ function applyFirebaseState(remote,force=false){
   const localOverEmployees=Array.isArray(db.overEmps)?JSON.parse(JSON.stringify(db.overEmps)):[];
   if(remote.cleared===true&&!hasMeaningfulData(remote.data)){
     firebaseRemoteUpdatedAt=remoteUpdated;
-    db=normalizeData(remote.data);
+    const cleared=normalizeData(remote.data);
+    cleared.overEmps=mergeOverEmployees(localOverEmployees,cleared.overEmps);
+    cleared.overNext=Math.max(Number(cleared.overNext)||1,
+      ...cleared.overEmps.map(e=>(Number(e.id)||0)+1),1);
+    db=cleared;
     db.updatedAt=remoteUpdated;
     firebaseClearPending=false;
     persist(true);
@@ -631,11 +662,9 @@ function applyFirebaseState(remote,force=false){
   if(!force&&remoteUpdated<=(Number(db.updatedAt)||0))return;
   firebaseRemoteUpdatedAt=remoteUpdated;
   const normalized=normalizeData(remote.data);
-  if(!Array.isArray(remote.data.overEmps)&&localOverEmployees.length){
-    normalized.overEmps=localOverEmployees;
-    normalized.overNext=Math.max(Number(normalized.overNext)||1,
-      ...localOverEmployees.map(e=>(Number(e.id)||0)+1),1);
-  }
+  normalized.overEmps=mergeOverEmployees(localOverEmployees,normalized.overEmps);
+  normalized.overNext=Math.max(Number(normalized.overNext)||1,
+    ...normalized.overEmps.map(e=>(Number(e.id)||0)+1),1);
   db=normalized;
   db.updatedAt=remoteUpdated;
   if(remote.cleared===true)firebaseClearPending=false;
@@ -810,6 +839,7 @@ function normalizeData(value){
       ...((Array.isArray(value.overEmps)?value.overEmps:[]).map(e=>(Number(e.id)||0)+1)),
       1
     ),
+    overDeletedNames:Array.isArray(value.overDeletedNames)?value.overDeletedNames.map(String):[],
     productionItemNext:Math.max(
       Number(value.productionItemNext)||1,
       ...((Array.isArray(value.productionItems)?value.productionItems.map((x,i)=>Number(x.id)||i+1):[]).map(id=>id+1)),
@@ -837,7 +867,7 @@ async function initialize(){
         persist();
         toast('تم نقل بياناتك القديمة إلى التخزين المحلي الجديد');
       }else{
-        db = {emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1,overEmps:[],overNext:1};
+        db = {emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:[]};
         persist();
       }
     }
@@ -1127,6 +1157,7 @@ function addOverEmployee(){
       const weeklyRate=Math.max(0,Number(document.getElementById('over-weekly').value)||0);
       if(!name){toast('اكتب اسم الموظف');return;}
       ensureOverData();
+      db.overDeletedNames=(db.overDeletedNames||[]).filter(deletedName=>deletedName!==name);
       db.overEmps.push({id:db.overNext++,name,weeklyRate,periodStart:currentWeekStart(),days:{},advances:[],hist:[]});
       persist();modalRoot.innerHTML='';renderOverHome();toast('تمت إضافة موظف اليومية أوفر');
     });
@@ -2240,6 +2271,7 @@ function mergeImportedData(imported){
   });
   ensureOverData();
   incoming.overEmps.forEach(source=>{
+    if((db.overDeletedNames||[]).includes(source.name))return;
     let target=db.overEmps.find(e=>e.name.trim()===source.name.trim());
     if(!target){
       target={...source,id:db.overNext++,days:{},advances:[],hist:[]};
@@ -2616,7 +2648,7 @@ function clearAll(){
   if(!confirm('مسح جميع الموظفين والسجلات نهائيًا من هذا المتصفح؟ صدّر نسخة احتياطية أولًا إن احتجت بياناتك.'))return;
   if(!confirm('تأكيد أخير: لا يمكن التراجع عن المسح.'))return;
   firebaseClearPending=true;
-  db={emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1,overEmps:[],overNext:1};persist();renderLanding();toast('تم مسح البيانات');
+  db={emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:(db.overEmps||[]).map(e=>e.name)};persist();renderLanding();toast('تم مسح البيانات');
 }
 let edgeSwipeStart=null;
 document.addEventListener('touchstart',(event)=>{
@@ -2719,6 +2751,8 @@ app.addEventListener('click',event=>{
   if(action==='delete-over-employee'){
     const employee=getOverEmployee(overEmployeeId);
     if(employee&&confirm('حذف موظف يومية أوفر "'+employee.name+'" وكل سجلاته؟')){
+      db.overDeletedNames=db.overDeletedNames||[];
+      if(!db.overDeletedNames.includes(employee.name))db.overDeletedNames.push(employee.name);
       db.overEmps=db.overEmps.filter(e=>e.id!==employee.id);persist();renderOverHome();toast('تم حذف الموظف');
     }
     return;
