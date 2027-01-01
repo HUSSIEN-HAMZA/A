@@ -86,6 +86,16 @@ h2{font-size:18px;margin:26px 0 13px;font-weight:800}
 .sync-card .b{flex:none;min-height:44px;padding:9px 14px}
 .sync-card.compact{padding:14px}
 .sync-card.compact .row{align-items:center;gap:10px}
+.voice-card{margin-top:14px;padding:15px;border:1px solid #76dcc033;border-radius:21px;
+  background:linear-gradient(145deg,#173a32eF,#12251ff2);box-shadow:var(--sh)}
+.voice-card .voice-main{display:flex;align-items:center;gap:12px}
+.voice-card strong{display:block;font-size:15px}
+.voice-card .sub{margin-top:3px}
+.voice-card .mic-button{width:54px;height:54px;border:1px solid #76dcc055;border-radius:18px;
+  background:linear-gradient(135deg,#82e5c7,#62c9ae);color:#09231d;display:grid;place-items:center;
+  font-size:23px;font-weight:800;box-shadow:0 8px 20px #76dcc022}
+.voice-card.listening{border-color:#82d6b5;animation:voiceListening 1.2s ease-in-out infinite}
+@keyframes voiceListening{50%{box-shadow:0 0 0 8px #76dcc010,0 10px 26px #76dcc02a}}
 .sync-status{display:flex;align-items:center;gap:9px}
 .sync-status-dot{width:10px;height:10px;border-radius:50%;background:var(--mute);box-shadow:0 0 0 5px #ffffff08}
 .sync-status-dot.synced{background:var(--ok);box-shadow:0 0 0 5px #74d3a31a}
@@ -975,6 +985,166 @@ function lastEmployeeUpdate(e){
 function touchEmployee(e){
   e.updatedAt=Date.now();
 }
+function normalizeVoiceText(text){
+  return String(text||'')
+    .replace(/[أإآ]/g,'ا')
+    .replace(/ى/g,'ي')
+    .replace(/[ة]/g,'ه')
+    .replace(/[ًٌٍَُِّْـ]/g,'')
+    .replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/\s+/g,' ')
+    .trim();
+}
+function findVoiceEmployee(text,employees){
+  const normalized=normalizeVoiceText(text);
+  return [...employees].sort((a,b)=>String(b.name).length-String(a.name).length)
+    .find(employee=>normalized.includes(normalizeVoiceText(employee.name)));
+}
+function parseVoiceNumber(text){
+  const normalized=normalizeVoiceText(text).replace(/[,٬]/g,'.');
+  const match=normalized.match(/([0-9]+(?:\.[0-9]+)?)/);
+  return match?Number(match[1]):0;
+}
+function parseVoiceTime(text){
+  const normalized=normalizeVoiceText(text);
+  const match=normalized.match(/(?:من\s*(?:الساعه\s*)?|الساعه\s*)([0-9]+)(?:[:.]([0-9]{1,2}))?\s*(صباحا|ص|مساءا|مساء|م)?\s*(?:الى|الي|ل)\s*(?:الساعه\s*)?([0-9]+)(?:[:.]([0-9]{1,2}))?\s*(صباحا|ص|مساءا|مساء|م)?/);
+  if(!match)return null;
+  const build=(hour,minute,meridiem)=>{
+    let h=Number(hour)||0;
+    const min=minute?Math.min(59,Number(minute)||0):0;
+    const pm=/مساء|م/.test(meridiem||'');
+    const am=/صباح|ص/.test(meridiem||'');
+    if(pm&&h<12)h+=12;
+    if(!pm&&!am&&h===0)h=0;
+    return h>=0&&h<=23&&min>=0&&min<=59?h*60+min:null;
+  };
+  let start=build(match[1],match[2],match[3]);
+  let end=build(match[4],match[5],match[6]);
+  if(start==null||end==null)return null;
+  if(!match[6]&&end<start&&end<12*60)end+=12*60;
+  if(end<=start)return null;
+  return {start,end};
+}
+function parseVoiceProduction(text){
+  const normalized=normalizeVoiceText(text);
+  const employee=findVoiceEmployee(normalized,db.prodEmps||[]);
+  if(!employee)return {error:'ما لقيتش اسم موظف الإنتاج في الأمر'};
+  const match=normalized.match(/(?:الصنف|صنف)\s+(.+?)\s+(?:عدد|العدد)\s*([0-9]+(?:\.[0-9]+)?)(?:\s*(?:دست|دسته|دسته|دستات))?\s*(?:السعر|بسعر|وسعر)?\s*([0-9]+(?:\.[0-9]+)?)/);
+  if(!match)return {error:'اكتب الصنف والعدد والسعر مثل: صنف قماش عدد 3 دستة السعر 50'};
+  return {
+    employee,
+    item:String(match[1]).replace(/^[^\p{L}\p{N}]+/u,'').trim(),
+    bundles:Number(match[2])||0,
+    price:Number(match[3])||0
+  };
+}
+function voiceTimeLabel(minutes){
+  const h=Math.floor(minutes/60);
+  const m=minutes%60;
+  return pad(h)+':'+pad(m);
+}
+function previewVoiceCommand(text){
+  const normalized=normalizeVoiceText(text);
+  if(/انتاج|إنتاج/.test(normalized)){
+    const result=parseVoiceProduction(normalized);
+    if(result.error){toast(result.error);return;}
+    showModal('تأكيد أمر إنتاج صوتي',
+      '<div class="note">'+esc(text)+'</div>'+
+      '<p><b>الموظف:</b> '+esc(result.employee.name)+'<br>'+
+      '<b>الصنف:</b> '+esc(result.item)+'<br>'+
+      '<b>عدد الدستة:</b> '+money(result.bundles)+'<br>'+
+      '<b>السعر للدستة:</b> '+money(result.price)+'<br>'+
+      '<b>الإجمالي:</b> '+money(result.bundles*result.price)+' جنيه</p>'+
+      '<p class="sub">التاريخ: '+dayKey(new Date())+'</p>',
+      'تأكيد وحفظ',()=>{
+        ensureProductionData();
+        result.employee.items=result.employee.items||[];
+        const record={id:Date.now(),date:dayKey(new Date()),item:result.item,bundles:result.bundles,price:result.price,total:result.bundles*result.price};
+        result.employee.items.unshift(record);
+        const existing=(db.productionItems||[]).find(item=>normalizeVoiceText(item.name)===normalizeVoiceText(result.item));
+        if(existing)existing.price=result.price;
+        else db.productionItems.push({id:db.productionItemNext++,name:result.item,price:result.price});
+        touchEmployee(result.employee);
+        persist();
+        modalRoot.innerHTML='';
+        toast('تم تسجيل الإنتاج بالصوت');
+      });
+    return;
+  }
+  if(/حضور/.test(normalized)){
+    const employee=findVoiceEmployee(normalized,db.emps||[]);
+    if(!employee){toast('ما لقيتش اسم الموظف في الأمر');return;}
+    const times=parseVoiceTime(normalized);
+    if(!times){toast('اكتب وقت الحضور والانصراف مثل: من الساعة 8 إلى الساعة 5 مساء');return;}
+    const date=dayKey(new Date());
+    showModal('تأكيد أمر حضور صوتي',
+      '<div class="note">'+esc(text)+'</div>'+
+      '<p><b>الموظف:</b> '+esc(employee.name)+'<br>'+
+      '<b>التاريخ:</b> '+date+'<br>'+
+      '<b>من:</b> '+voiceTimeLabel(times.start)+'<br>'+
+      '<b>إلى:</b> '+voiceTimeLabel(times.end)+'</p>',
+      'تأكيد وحفظ',()=>{
+        ensureDays(employee);
+        if(employee.days[date]&&(employee.days[date].status==='absent'||employee.days[date].status==='leave')){
+          toast('لا يمكن استبدال غياب أو إجازة مسجلة لهذا اليوم');
+          return;
+        }
+        const record=employee.days[date]||(employee.days[date]={});
+        const base=new Date(date+'T00:00:00');
+        record.in=new Date(base.getTime()+times.start*60000).getTime();
+        record.out=new Date(base.getTime()+times.end*60000).getTime();
+        touchEmployee(employee);
+        persist();
+        modalRoot.innerHTML='';
+        toast('تم تسجيل الحضور والانصراف بالصوت');
+      });
+    return;
+  }
+  toast('الأوامر المدعومة حاليًا: تسجيل حضور، أو تسجيل إنتاج');
+}
+function openVoiceCommand(){
+  showModal('تسجيل أمر بصوتك',
+    '<div class="voice-card" id="voice-listening-card">'+
+      '<div class="voice-main"><button type="button" class="mic-button" id="voice-mic" aria-label="بدء الاستماع">🎙</button>'+
+      '<div><strong>اضغط الميكروفون وتكلم</strong><div class="sub">مثال: سجل حضور محمد من الساعة 8 صباحًا إلى الساعة 5 مساءً</div></div></div></div>'+
+      '<label class="field"><span>نص الأمر</span><textarea id="voice-text" rows="3" placeholder="يمكنك كتابة الأمر بدل الصوت"></textarea></label>'+
+      '<p class="sub">لن يتم الحفظ إلا بعد فتح معاينة الأمر والتأكيد.</p>',
+    'معاينة الأمر',()=>{
+      const text=document.getElementById('voice-text').value.trim();
+      if(!text){toast('قل الأمر أو اكتبه');return;}
+      previewVoiceCommand(text);
+    });
+  const textArea=document.getElementById('voice-text');
+  const mic=document.getElementById('voice-mic');
+  const card=document.getElementById('voice-listening-card');
+  mic.onclick=()=>{
+    const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SpeechRecognition){toast('التعرف الصوتي غير مدعوم بهذا المتصفح؛ اكتب الأمر');return;}
+    const recognition=new SpeechRecognition();
+    recognition.lang='ar-EG';
+    recognition.interimResults=true;
+    recognition.continuous=false;
+    card.classList.add('listening');
+    mic.textContent='●';
+    recognition.onresult=event=>{
+      let transcript='';
+      for(let i=event.resultIndex;i<event.results.length;i++){
+        transcript+=event.results[i][0].transcript;
+      }
+      textArea.value=transcript.trim();
+    };
+    recognition.onend=()=>{
+      card.classList.remove('listening');
+      mic.textContent='🎙';
+    };
+    recognition.onerror=event=>{
+      card.classList.remove('listening');
+      mic.textContent='🎙';
+      toast(event.error==='not-allowed'?'اسمح للمتصفح باستخدام الميكروفون':'تعذر التعرف على الصوت');
+    };
+    try{recognition.start();}catch(error){toast('الاستماع يعمل حاليًا؛ حاول مرة أخرى');}
+  };
+}
 function renderLanding(){
   activeSection='landing';
   currentEmployeeId=null;
@@ -1032,6 +1202,10 @@ function renderLanding(){
         '<span>'+((db.overEmps||[]).length)+' موظف</span>'+
       '</button>'+
     '</div>'+
+    '<div class="voice-card"><div class="voice-main">'+
+      '<button type="button" class="mic-button" data-action="open-voice-command" aria-label="تسجيل أمر صوتي">🎙</button>'+
+      '<div><strong>تسجيل أمر بصوتك</strong>'+
+      '<div class="sub">حضور بنطاق وقت أو إنتاج بكمية وسعر، مع معاينة وتأكيد قبل الحفظ.</div></div></div></div>'+
     '<div class="sync-card compact"><div><strong>تذكير التسجيلات الناقصة</strong>'+
         '<div class="sub">يفحص الحضور والإنتاج واليومية الساعة ٩ مساءً، إذا كان التطبيق مفتوحًا أو عند فتحه بعد ذلك. الجمعة إجازة للإنتاج واليومية.</div></div>'+
         '<div class="bar" style="margin-bottom:0">'+reminderButton+'</div></div>'+
@@ -2943,6 +3117,7 @@ app.addEventListener('click',event=>{
     return;
   }
   if(action==='open-landing'){renderLanding();return;}
+  if(action==='open-voice-command'){openVoiceCommand();return;}
   if(action==='open-attendance'){renderHome();return;}
   if(action==='open-production'){renderProductionHome();return;}
   if(action==='toggle-production-menu'){
