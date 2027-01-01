@@ -18,18 +18,6 @@
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:env(safe-area-inset-top);scroll-behavior:smooth}
-.smart-nav{position:fixed;z-index:20;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));
-  transform:translateX(-50%) translateY(140%);width:min(680px,calc(100vw - 28px));
-  display:flex;gap:7px;padding:7px;border:1px solid #ffffff22;border-radius:22px;
-  background:linear-gradient(145deg,#1d2a35ed,#101923f2);box-shadow:0 16px 42px #0008;
-  backdrop-filter:blur(18px);opacity:0;transition:transform .24s cubic-bezier(.22,.75,.25,1),opacity .18s ease}
-.smart-nav.visible{transform:translateX(-50%) translateY(0);opacity:1}
-.smart-nav button{flex:1;min-width:0;min-height:48px;border:1px solid #ffffff12;border-radius:15px;
-  background:#17232d;color:#b9c8d3;font-size:12px;font-weight:800;line-height:1.25;
-  box-shadow:inset 0 1px 0 #ffffff08}
-.smart-nav button.primary{background:linear-gradient(135deg,#82e5c7,#62c9ae);color:#09231d;border-color:#82e5c733}
-.smart-nav button.active{border-color:#76dcc066;background:#173b37;color:#82d6b5}
-.smart-nav button:active{transform:scale(.94);box-shadow:0 0 18px #76dcc044}
 body{margin:0;min-height:100vh;background:
   radial-gradient(900px 520px at 100% -10%,#19423838,transparent 65%),
   radial-gradient(700px 500px at -15% 35%,#263b5629,transparent 68%),var(--bg);
@@ -78,8 +66,6 @@ h2{font-size:18px;margin:26px 0 13px;font-weight:800}
   main{padding:18px 14px calc(48px + env(safe-area-inset-bottom))}
   .section-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
   .section-card{min-height:138px;padding:15px}
-  main{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
-  .smart-nav.visible{display:flex}
 }
 .section-card{position:relative;overflow:hidden;min-height:150px;border:1px solid #ffffff19;border-radius:24px;padding:16px;
   background:radial-gradient(ellipse at 100% 0%,#76dcc022,transparent 58%),linear-gradient(145deg,#1b2c39,#121c27 80%);
@@ -260,14 +246,12 @@ hr{border:0;border-top:1px solid var(--line);margin:15px 0}
   .print-report .total{font-weight:bold;background:#f2f2f2}
 }
 @media(max-width:390px){.sum{gap:5px}.sum b{font-size:15px}.emp{gap:8px;padding:11px 11px 11px 36px}}
-@media(min-width:561px){.smart-nav{display:none!important}}
 </style>
 </head>
 <body>
 <main id="app"><div class="empty">جاري فتح التطبيق…</div></main>
 <div id="modal-root"></div>
 <div id="print-report" class="print-report"></div>
-<nav id="smart-nav" class="smart-nav" aria-label="أزرار التنقل السريعة"></nav>
 <script type="module">
 'use strict';
 
@@ -308,59 +292,9 @@ const appPageObserver=new MutationObserver(()=>{
     app.classList.remove('page-enter');
     void app.offsetWidth;
     app.classList.add('page-enter');
-    syncSmartNav();
   },20);
 });
 appPageObserver.observe(app,{childList:true});
-const smartNav=document.getElementById('smart-nav');
-function syncSmartNav(){
-  if(!smartNav)return;
-  let html='',visible=true;
-  if(activeSection==='landing'){
-    html='<button data-smart="weekly-settlement">التسوية</button>'+
-      '<button data-smart="open-attendance">الحضور</button>'+
-      '<button data-smart="open-production">الإنتاج</button>';
-  }else if(activeSection==='attendance'){
-    html='<button data-smart="back-attendance">'+(currentEmployeeId?'رجوع':'الرئيسية')+'</button>'+
-      '<button class="'+(bulkSelectMode?'active':'')+'" data-smart="toggle-attendance-select">'+(bulkSelectMode?'إلغاء التحديد':'تحديد مجموعة')+'</button>'+
-      '<button class="primary" data-smart="attendance-print">طباعة</button>';
-  }else if(activeSection==='daily'){
-    html='<button data-smart="back-daily">'+(dailyEmployeeId?'رجوع':'الرئيسية')+'</button>'+
-      '<button class="'+(dailyBulkSelectMode?'active':'')+'" data-smart="toggle-daily-select">'+(dailyBulkSelectMode?'إلغاء التحديد':'تحديد مجموعة')+'</button>'+
-      '<button class="primary" data-smart="daily-print">طباعة</button>';
-  }else if(activeSection==='over'){
-    html='<button data-smart="back-over">'+(overEmployeeId?'رجوع':'الرئيسية')+'</button>'+
-      '<button class="'+(overBulkSelectMode?'active':'')+'" data-smart="toggle-over-select">'+(overBulkSelectMode?'إلغاء التحديد':'تحديد مجموعة')+'</button>'+
-      '<button class="primary" data-smart="over-print">طباعة</button>';
-  }else if(activeSection==='production'){
-    html='<button data-smart="back-production">'+(productionEmployeeId?'رجوع':'الرئيسية')+'</button>'+
-      '<button data-smart="open-production">الإنتاج</button>'+
-      '<button class="primary" data-smart="production-print">طباعة</button>';
-  }else{
-    visible=false;
-  }
-  smartNav.innerHTML=html;
-  smartNav.classList.toggle('visible',visible);
-}
-  smartNav.addEventListener('click',event=>{
-    const button=event.target.closest('[data-smart]');
-    if(!button)return;
-    const action=button.dataset.smart;
-    if(action==='weekly-settlement')buildWeeklySettlementReport();
-    else if(action==='open-attendance')renderHome();
-    else if(action==='open-production')renderProductionHome();
-    else if(action==='back-attendance'){currentEmployeeId?renderHome():renderLanding();}
-    else if(action==='toggle-attendance-select'){bulkSelectMode=!bulkSelectMode;selectedEmployeeIds.clear();renderHome('',false);}
-    else if(action==='attendance-print'){currentEmployeeId?chooseReport(currentEmployeeId):chooseReport(null);}
-    else if(action==='back-daily'){dailyEmployeeId?renderDailyHome():renderLanding();}
-    else if(action==='toggle-daily-select'){dailyBulkSelectMode=!dailyBulkSelectMode;selectedDailyEmployeeIds.clear();renderDailyHome('',false);}
-    else if(action==='daily-print'){dailyEmployeeId?chooseDailyReport(dailyEmployeeId):chooseDailyReport(null);}
-    else if(action==='back-over'){overEmployeeId?renderOverHome():renderLanding();}
-    else if(action==='toggle-over-select'){overBulkSelectMode=!overBulkSelectMode;selectedOverEmployeeIds.clear();renderOverHome('',false);}
-    else if(action==='over-print'){overEmployeeId?buildOverReport(overEmployeeId,currentWeekStart(),dayKey(new Date())):buildOverReport(null,currentWeekStart(),dayKey(new Date()));}
-    else if(action==='back-production'){productionEmployeeId?renderProductionHome():renderLanding();}
-    else if(action==='production-print'){productionEmployeeId?chooseProductionReport(productionEmployeeId):chooseProductionReport(null);}
-  });
 const FIREBASE_CONFIG={
   apiKey:'AIzaSyAesKRohlsRAAQ2TIUTC8tsa3UO_J8DakU',
   authDomain:'attendance-sync-58a44.firebaseapp.com',
