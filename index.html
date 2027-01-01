@@ -272,6 +272,7 @@ let db = {
   dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:[],
   dailyProduction:{records:[],next:1},
   manufacturing:{
+    workers:[],workerNext:1,
     cut:{customers:[],customerNext:1},
     finish:{customers:[],customerNext:1}
   }
@@ -672,6 +673,55 @@ function scheduleFirebaseWrite(){
   cloudSyncStatus='syncing';
   cloudWriteTimer=setTimeout(()=>uploadFirebaseState(),700);
 }
+function mergeDailyProductionAndManufacturing(localData,remoteData){
+  const localProduction=localData?.dailyProduction?.records||[];
+  const remoteProduction=remoteData?.dailyProduction?.records||[];
+  const productionMap=new Map();
+  [...remoteProduction,...localProduction].forEach(record=>{
+    if(!record)return;
+    const key=String(record.id||'')+'|'+String(record.date||'');
+    if(!productionMap.has(key))productionMap.set(key,JSON.parse(JSON.stringify(record)));
+  });
+  remoteData.dailyProduction={
+    records:[...productionMap.values()],
+    next:Math.max(Number(remoteData.dailyProduction?.next)||1,Number(localData.dailyProduction?.next)||1,
+      ...[...productionMap.values()].map((record,i)=>(Number(record.id)||i+1)+1),1)
+  };
+  const localManufacturing=localData?.manufacturing||{};
+  remoteData.manufacturing=remoteData.manufacturing||{workers:[],workerNext:1,cut:{customers:[],customerNext:1},finish:{customers:[],customerNext:1}};
+  const workerMap=new Map();
+  [...(remoteData.manufacturing.workers||[]),...(localManufacturing.workers||[])].forEach(worker=>{
+    if(!worker?.name)return;
+    const name=String(worker.name).trim();
+    if(name&&!workerMap.has(name))workerMap.set(name,JSON.parse(JSON.stringify(worker)));
+  });
+  remoteData.manufacturing.workers=[...workerMap.values()];
+  remoteData.manufacturing.workerNext=Math.max(Number(remoteData.manufacturing.workerNext)||1,Number(localManufacturing.workerNext)||1,
+    ...remoteData.manufacturing.workers.map((worker,i)=>(Number(worker.id)||i+1)+1),1);
+  ['cut','finish'].forEach(type=>{
+    const remoteGroup=remoteData.manufacturing[type]||{customers:[],customerNext:1};
+    const localGroup=localManufacturing[type]||{customers:[],customerNext:1};
+    const customerMap=new Map();
+    [...(remoteGroup.customers||[]),...(localGroup.customers||[])].forEach(customer=>{
+      if(!customer?.name)return;
+      const name=String(customer.name).trim();
+      if(!name)return;
+      const existing=customerMap.get(name);
+      if(existing){
+        const recordMap=new Map(existing.records.map(record=>[String(record.id)+'|'+String(record.date),record]));
+        (customer.records||[]).forEach(record=>recordMap.set(String(record.id)+'|'+String(record.date),record));
+        existing.records=[...recordMap.values()];
+      }else{
+        customerMap.set(name,{...JSON.parse(JSON.stringify(customer)),records:JSON.parse(JSON.stringify(customer.records||[]))});
+      }
+    });
+    remoteData.manufacturing[type]={
+      customers:[...customerMap.values()],
+      customerNext:Math.max(Number(remoteGroup.customerNext)||1,Number(localGroup.customerNext)||1,
+        ...[...customerMap.values()].map((customer,i)=>(Number(customer.id)||i+1)+1),1)
+    };
+  });
+}
 function mergeOverEmployees(localEmployees,remoteEmployees){
   const merged=new Map();
   const deleted=new Set((db.overDeletedNames||[]).map(String));
@@ -710,6 +760,7 @@ function applyFirebaseState(remote,force=false){
     cleared.overEmps=mergeOverEmployees(localOverEmployees,cleared.overEmps);
     cleared.overNext=Math.max(Number(cleared.overNext)||1,
       ...cleared.overEmps.map(e=>(Number(e.id)||0)+1),1);
+    mergeDailyProductionAndManufacturing(JSON.parse(JSON.stringify(db)),cleared);
     db=cleared;
     db.updatedAt=remoteUpdated;
     firebaseClearPending=false;
@@ -729,6 +780,7 @@ function applyFirebaseState(remote,force=false){
   normalized.overEmps=mergeOverEmployees(localOverEmployees,normalized.overEmps);
   normalized.overNext=Math.max(Number(normalized.overNext)||1,
     ...normalized.overEmps.map(e=>(Number(e.id)||0)+1),1);
+  mergeDailyProductionAndManufacturing(JSON.parse(JSON.stringify(db)),normalized);
   db=normalized;
   db.updatedAt=remoteUpdated;
   if(remote.cleared===true)firebaseClearPending=false;
@@ -853,6 +905,9 @@ function normalizeManufacturingGroup(group){
       kg:Math.max(0,Number(record.kg)||0),
       grams:Math.max(0,Number(record.grams)||0),
       dozenWeight:Math.max(0,Number(record.dozenWeight)||0),
+      dozenWeightGrams:Math.max(0,Number(record.dozenWeightGrams)||0),
+      dozenWeightKg:Math.max(0,Number(record.dozenWeightKg)||0),
+      dozenWeightRemainder:Math.max(0,Number(record.dozenWeightRemainder)||0),
       dozenCount:Math.max(0,Number(record.dozenCount)||0),
       remainingGrams:Math.max(0,Number(record.remainingGrams)||0),
       price:Math.max(0,Number(record.price)||0),
@@ -929,6 +984,12 @@ function normalizeData(value){
         ...((value.dailyProduction?.records||[]).map((record,i)=>(Number(record.id)||i+1)+1)),1)
     },
     manufacturing:{
+      workers:Array.isArray(value.manufacturing?.workers)?value.manufacturing.workers.map((worker,i)=>({
+        id:Number(worker.id)||i+1,
+        name:String(worker.name||'عامل خارجي').trim()
+      })).filter(worker=>worker.name):[],
+      workerNext:Math.max(Number(value.manufacturing?.workerNext)||1,
+        ...((value.manufacturing?.workers||[]).map((worker,i)=>(Number(worker.id)||i+1)+1)),1),
       cut:normalizeManufacturingGroup(value.manufacturing?.cut,'cut'),
       finish:normalizeManufacturingGroup(value.manufacturing?.finish,'finish')
     },
@@ -978,7 +1039,7 @@ async function initialize(){
           emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,
           dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:[],
           dailyProduction:{records:[],next:1},
-          manufacturing:{cut:{customers:[],customerNext:1},finish:{customers:[],customerNext:1}}
+          manufacturing:{workers:[],workerNext:1,cut:{customers:[],customerNext:1},finish:{customers:[],customerNext:1}}
         };
       }
     }
@@ -1239,7 +1300,9 @@ function ensureDailyData(){
   if(!db.dailyNext)db.dailyNext=1;
 }
 function ensureManufacturingData(){
-  if(!db.manufacturing||typeof db.manufacturing!=='object')db.manufacturing={cut:{customers:[],customerNext:1},finish:{customers:[],customerNext:1}};
+  if(!db.manufacturing||typeof db.manufacturing!=='object')db.manufacturing={workers:[],workerNext:1,cut:{customers:[],customerNext:1},finish:{customers:[],customerNext:1}};
+  if(!Array.isArray(db.manufacturing.workers))db.manufacturing.workers=[];
+  if(!db.manufacturing.workerNext)db.manufacturing.workerNext=1;
   ['cut','finish'].forEach(type=>{
     if(!db.manufacturing[type]||typeof db.manufacturing[type]!=='object')db.manufacturing[type]={customers:[],customerNext:1};
     if(!Array.isArray(db.manufacturing[type].customers))db.manufacturing[type].customers=[];
@@ -1268,6 +1331,7 @@ function renderManufacturingHome(){
     '<h1>مصنعية</h1>'+
     '<div class="bar"><button class="b '+(manufacturingType==='cut'?'':'ghost')+'" data-action="manufacturing-type-cut">مصنعية قص</button>'+
     '<button class="b '+(manufacturingType==='finish'?'':'ghost')+'" data-action="manufacturing-type-finish">مصنعية تقفيل</button></div>'+
+    '<div class="bar"><button class="b ghost" data-action="manage-manufacturing-workers">عمال المصنعية الخارجية ('+db.manufacturing.workers.length+')</button></div>'+
     '<div class="section-title"><h2>'+title+'</h2><span class="sub">'+group.customers.length+' عميل</span></div>'+
     '<div class="bar"><button class="b" data-action="add-manufacturing-customer">+ إضافة عميل</button></div>';
   if(!group.customers.length)html+='<div class="empty">لا توجد عملاء في '+title+' بعد</div>';
@@ -1281,6 +1345,27 @@ function renderManufacturingHome(){
       '<span class="pill in">'+money(total)+'</span></button>';
   });
   app.innerHTML=html;
+}
+function manageManufacturingWorkers(){
+  ensureManufacturingData();
+  let list=db.manufacturing.workers.length?'':'<div class="sub" style="padding:8px 0">لا يوجد عمال خارجية مسجلة بعد</div>';
+  db.manufacturing.workers.slice().sort((a,b)=>a.name.localeCompare(b.name,'ar')).forEach(worker=>{
+    list+='<div class="prod-history" style="padding:10px"><div class="dayhead"><span>'+esc(worker.name)+'</span></div>'+
+      '<button class="b danger" data-action="delete-manufacturing-worker" data-worker-id="'+worker.id+'" style="width:100%;min-height:40px">حذف العامل</button></div>';
+  });
+  showModal('عمال المصنعية الخارجية',
+    list+
+    '<label class="field"><span>اسم العامل الخارجي</span><input id="manufacturing-worker-name" maxlength="100" placeholder="اسم العامل خارج المصنع"></label>',
+    'إضافة العامل',()=>{
+      const name=document.getElementById('manufacturing-worker-name').value.trim();
+      if(!name){toast('اكتب اسم العامل');return;}
+      if(db.manufacturing.workers.some(worker=>worker.name.trim().toLowerCase()==name.toLowerCase())){toast('العامل موجود بالفعل');return;}
+      db.manufacturing.workers.push({id:db.manufacturing.workerNext++,name});
+      persist();
+      modalRoot.innerHTML='';
+      manageManufacturingWorkers();
+      toast('تمت إضافة العامل الخارجي');
+    });
 }
 function addManufacturingCustomer(){
   ensureManufacturingData();
@@ -1306,8 +1391,9 @@ function getManufacturingCustomer(id){
   return db.manufacturing[manufacturingType].customers.find(customer=>Number(customer.id)==Number(id));
 }
 function addManufacturingRecord(customer){
-  const workers=db.emps.slice().sort((a,b)=>a.name.localeCompare(b.name,'ar'));
-  if(!workers.length){toast('أضف العاملين في خانة الحضور أولًا');return;}
+  ensureManufacturingData();
+  const workers=db.manufacturing.workers.slice().sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+  if(!workers.length){toast('أضف العمال الخارجية من زر عمال المصنعية الخارجية أولًا');return;}
   const options=workers.map(worker=>'<option value="'+worker.id+'">'+esc(worker.name)+'</option>').join('');
   showModal('إضافة سجل '+manufacturingTitle(manufacturingType),
     '<label class="field"><span>التاريخ</span><input id="manufacturing-date" type="date" max="'+dayKey(new Date())+'" value="'+dayKey(new Date())+'"></label>'+
@@ -1315,9 +1401,9 @@ function addManufacturingRecord(customer){
     '<label class="field"><span>اسم الصنف</span><input id="manufacturing-item" maxlength="100" placeholder="مثال: شال، بيور"></label>'+
     '<div class="row"><label class="field grow"><span>الوزن بالكيلو</span><input id="manufacturing-kg" type="number" min="0" step="0.001" inputmode="decimal" value="0"></label>'+
     '<label class="field grow"><span>الوزن بالجرام</span><input id="manufacturing-grams" type="number" min="0" step="1" inputmode="numeric" value="0"></label></div>'+
-    '<label class="field"><span>وزن الدستة بالجرام</span><input id="manufacturing-dozen-weight" type="number" min="0.001" step="0.001" inputmode="decimal" placeholder="مثال: 120"></label>'+
+    '<label class="field"><span>عدد الدستة الناتج</span><input id="manufacturing-dozen-count" type="text" inputmode="decimal" placeholder="مثال: 100"></label>'+
     '<label class="field"><span>السعر للدستة</span><input id="manufacturing-price" type="text" inputmode="decimal" placeholder="0.00"></label>'+
-    '<p class="sub">عدد الدستة = الوزن الإجمالي بالجرام ÷ وزن الدستة بالجرام.</p>',
+    '<p class="sub">سيُحسب وزن الدستة = الوزن الإجمالي ÷ عدد الدستة.</p>',
     'حفظ السجل',()=>{
       const date=document.getElementById('manufacturing-date').value;
       const workerId=Number(document.getElementById('manufacturing-worker').value);
@@ -1325,19 +1411,20 @@ function addManufacturingRecord(customer){
       const item=document.getElementById('manufacturing-item').value.trim();
       const kg=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-kg').value));
       const grams=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-grams').value));
-      const dozenWeight=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-dozen-weight').value));
+      const dozenCount=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-dozen-count').value));
       const price=Math.max(0,parseArabicNumber(document.getElementById('manufacturing-price').value));
       if(!date||date>dayKey(new Date())){toast('اختار تاريخًا صحيحًا');return;}
       if(!worker||!item){toast('اختار العامل واكتب اسم الصنف');return;}
-      if(!(kg>0||grams>0)||!(dozenWeight>0)){toast('أدخل وزنًا صحيحًا ووزن الدستة');return;}
+      if(!(kg>0||grams>0)||!(dozenCount>0)){toast('أدخل وزنًا صحيحًا وعدد الدستة الناتج');return;}
       const totalGrams=Math.round(kg*1000+grams);
-      const dozenCount=totalGrams/dozenWeight;
-      const remainingGrams=Math.max(0,totalGrams-Math.floor(dozenCount)*dozenWeight);
+      const dozenWeightGrams=totalGrams/dozenCount;
+      const dozenWeightKg=Math.floor(dozenWeightGrams/1000);
+      const dozenWeightRemainder=Math.round(dozenWeightGrams-dozenWeightKg*1000);
       const total=dozenCount*price;
       customer.records=customer.records||[];
       customer.records.unshift({
         id:Date.now(),date,workerId:worker.id,worker:worker.name,item,
-        kg,grams,dozenWeight,dozenCount,remainingGrams,price,total
+        kg,grams,dozenWeightGrams,dozenWeightKg,dozenWeightRemainder,dozenCount,remainingGrams:0,price,total
       });
       persist();
       modalRoot.innerHTML='';
@@ -1361,10 +1448,12 @@ function renderManufacturingCustomerDetail(id){
   if(!(customer.records||[]).filter(record=>!record.p).length)html+='<div class="empty">لا توجد سجلات مصنعية للعميل</div>';
   (customer.records||[]).filter(record=>!record.p).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(record=>{
     const dozenText=Number(record.dozenCount).toLocaleString('ar-EG',{maximumFractionDigits:3});
+    const derivedKg=record.dozenWeightKg!=null?Number(record.dozenWeightKg):Math.floor((Number(record.dozenWeightGrams)||0)/1000);
+    const derivedGrams=record.dozenWeightRemainder!=null?Number(record.dozenWeightRemainder):Math.round((Number(record.dozenWeightGrams)||0)-derivedKg*1000);
     html+='<div class="prod-history"><div class="dayhead"><span>'+esc(record.item)+' · '+esc(record.worker)+'</span>'+
       '<span class="prod-card-total">'+money(record.total)+' جنيه</span></div>'+
-      '<div class="sub">'+record.kg+' كيلو + '+record.grams+' جرام · '+dozenText+' دستة · المتبقي '+money(record.remainingGrams)+' جرام</div>'+
-      '<div class="sub">وزن الدستة: '+money(record.dozenWeight)+' جرام · سعر الدستة: '+money(record.price)+'</div>'+
+      '<div class="sub">'+record.kg+' كيلو + '+record.grams+' جرام · '+dozenText+' دستة</div>'+
+      '<div class="sub">وزن الدستة الناتج: '+derivedKg+' كيلو و'+derivedGrams+' جرام · سعر الدستة: '+money(record.price)+'</div>'+
       '<div class="sub">التاريخ: '+esc(record.date)+'</div>'+
       '<button class="b danger" data-action="delete-manufacturing-record" data-record-id="'+record.id+'" style="width:100%;min-height:42px">حذف السجل</button></div>';
   });
@@ -2717,6 +2806,11 @@ function mergeImportedData(imported){
     }
   });
   ensureManufacturingData();
+  (incoming.manufacturing?.workers||[]).forEach(sourceWorker=>{
+    if(!db.manufacturing.workers.some(worker=>worker.name.trim().toLowerCase()==sourceWorker.name.trim().toLowerCase())){
+      db.manufacturing.workers.push({...sourceWorker,id:db.manufacturing.workerNext++});
+    }
+  });
   ['cut','finish'].forEach(type=>{
     const incomingCustomers=incoming.manufacturing?.[type]?.customers||[];
     incomingCustomers.forEach(sourceCustomer=>{
@@ -3181,7 +3275,7 @@ function clearAll(){
     emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,
     dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:(db.overEmps||[]).map(e=>e.name),
     dailyProduction:{records:[],next:1},
-    manufacturing:{cut:{customers:[],customerNext:1},finish:{customers:[],customerNext:1}}
+    manufacturing:{workers:[],workerNext:1,cut:{customers:[],customerNext:1},finish:{customers:[],customerNext:1}}
   };persist();renderLanding();toast('تم مسح البيانات');
 }
 let employeeSwipeStart=null;
@@ -3316,6 +3410,15 @@ app.addEventListener('click',event=>{
   if(action==='open-manufacturing'){manufacturingCustomerId=null;renderManufacturingHome();return;}
   if(action==='manufacturing-type-cut'){manufacturingType='cut';manufacturingCustomerId=null;renderManufacturingHome();return;}
   if(action==='manufacturing-type-finish'){manufacturingType='finish';manufacturingCustomerId=null;renderManufacturingHome();return;}
+  if(action==='manage-manufacturing-workers'){manageManufacturingWorkers();return;}
+  if(action==='delete-manufacturing-worker'){
+    const workerId=Number(button.dataset.workerId);
+    if(confirm('حذف العامل الخارجي؟ لن يحذف سجلاته السابقة')){
+      db.manufacturing.workers=db.manufacturing.workers.filter(worker=>Number(worker.id)!==workerId);
+      persist();modalRoot.innerHTML='';manageManufacturingWorkers();toast('تم حذف العامل');
+    }
+    return;
+  }
   if(action==='add-manufacturing-customer'){addManufacturingCustomer();return;}
   if(action==='manufacturing-customer-detail'){manufacturingCustomerId=id;renderManufacturingCustomerDetail(id);return;}
   if(action==='manufacturing-back-customers'){manufacturingCustomerId=null;renderManufacturingHome();return;}
