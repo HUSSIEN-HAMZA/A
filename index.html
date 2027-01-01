@@ -992,6 +992,26 @@ function normalizeVoiceText(text){
     .replace(/[ة]/g,'ه')
     .replace(/[ًٌٍَُِّْـ]/g,'')
     .replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/واحده/g,'1')
+    .replace(/واحد/g,'1')
+    .replace(/اتنين|ثنين|اثنين/g,'2')
+    .replace(/تلاته|ثلاثه|ثلاثة/g,'3')
+    .replace(/اربعه|اربعة/g,'4')
+    .replace(/خمسه|خمسة/g,'5')
+    .replace(/سته|ستة/g,'6')
+    .replace(/سبعه|سبعة/g,'7')
+    .replace(/تمنيه|ثمانيه|ثمانية/g,'8')
+    .replace(/تسعه|تسعة/g,'9')
+    .replace(/عشره|عشرة/g,'10')
+    .replace(/عشرين/g,'20')
+    .replace(/تلاتين/g,'30')
+    .replace(/اربعين/g,'40')
+    .replace(/خمسين/g,'50')
+    .replace(/ستين/g,'60')
+    .replace(/سبعين/g,'70')
+    .replace(/تمانين|تمنين/g,'80')
+    .replace(/تسعين/g,'90')
+    .replace(/اتناشر|اثناشر|اتنيش|اثنيش/g,'12')
     .replace(/\s+/g,' ')
     .trim();
 }
@@ -1007,7 +1027,8 @@ function parseVoiceNumber(text){
 }
 function parseVoiceTime(text){
   const normalized=normalizeVoiceText(text);
-  const match=normalized.match(/(?:من\s*(?:الساعه\s*)?|الساعه\s*)([0-9]+)(?:[:.]([0-9]{1,2}))?\s*(صباحا|ص|مساءا|مساء|م)?\s*(?:الى|الي|ل)\s*(?:الساعه\s*)?([0-9]+)(?:[:.]([0-9]{1,2}))?\s*(صباحا|ص|مساءا|مساء|م)?/);
+  let match=normalized.match(/(?:من\s*(?:الساعه\s*)?|الساعه\s*)([0-9]+)(?:[:.]([0-9]{1,2}))?\s*(صباحا|ص|مساءا|مساء|م)?\s*(?:الى|الي|ل)\s*(?:الساعه\s*)?([0-9]+)(?:[:.]([0-9]{1,2}))?\s*(صباحا|ص|مساءا|مساء|م)?/);
+  if(!match)match=normalized.match(/من\s*([0-9]+)(?:[:.]([0-9]{1,2}))?\s*(صباحا|ص|مساءا|مساء|م)?\s*(?:الى|الي|ل)\s*([0-9]+)(?:[:.]([0-9]{1,2}))?\s*(صباحا|ص|مساءا|مساء|م)?/);
   if(!match)return null;
   const build=(hour,minute,meridiem)=>{
     let h=Number(hour)||0;
@@ -1029,14 +1050,18 @@ function parseVoiceProduction(text){
   const normalized=normalizeVoiceText(text);
   const employee=findVoiceEmployee(normalized,db.prodEmps||[]);
   if(!employee)return {error:'ما لقيتش اسم موظف الإنتاج في الأمر'};
-  const match=normalized.match(/(?:الصنف|صنف)\s+(.+?)\s+(?:عدد|العدد)\s*([0-9]+(?:\.[0-9]+)?)(?:\s*(?:دست|دسته|دسته|دستات))?\s*(?:السعر|بسعر|وسعر)?\s*([0-9]+(?:\.[0-9]+)?)/);
-  if(!match)return {error:'اكتب الصنف والعدد والسعر مثل: صنف قماش عدد 3 دستة السعر 50'};
-  return {
-    employee,
-    item:String(match[1]).replace(/^[^\p{L}\p{N}]+/u,'').trim(),
-    bundles:Number(match[2])||0,
-    price:Number(match[3])||0
-  };
+  const itemMatch=normalized.match(/(?:الصنف|صنف)\s+(.+?)(?:\s+(?:عدد|العدد)\s*|\s+(?:بكام|سعره|السعر)\s*)/);
+  const quantityMatch=normalized.match(/(?:عدد|العدد)\s*([0-9]+(?:\.[0-9]+)?)/);
+  let priceMatch=normalized.match(/(?:السعر|بسعر|وسعر|بكام|سعره)\s*([0-9]+(?:\.[0-9]+)?)/);
+  if(!priceMatch){
+    const tail=normalized.match(/(?:دست|دسته|دسته|دستات)[^\d]*([0-9]+(?:\.[0-9]+)?)/);
+    if(tail)priceMatch=tail;
+  }
+  if(!itemMatch||!quantityMatch||!priceMatch){
+    return {error:'اكتب الصنف والعدد والسعر مثل: صنف قماش عدد 3 دستة السعر 50'};
+  }
+  const item=itemMatch[1].replace(/^[^\p{L}\p{N}]+/u,'').trim();
+  return {employee,item,bundles:Number(quantityMatch[1])||0,price:Number(priceMatch[1])||0};
 }
 function voiceTimeLabel(minutes){
   const h=Math.floor(minutes/60);
@@ -1119,18 +1144,27 @@ function openVoiceCommand(){
   const card=document.getElementById('voice-listening-card');
   mic.onclick=()=>{
     const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-    if(!SpeechRecognition){toast('التعرف الصوتي غير مدعوم بهذا المتصفح؛ اكتب الأمر');return;}
+    if(!SpeechRecognition){toast('المتصفح ده مش بيدعم الميكروفون الصوتي. افتح الموقع في Chrome أو اكتب الأمر');return;}
     const recognition=new SpeechRecognition();
     recognition.lang='ar-EG';
     recognition.interimResults=true;
     recognition.continuous=false;
+    recognition.maxAlternatives=5;
     card.classList.add('listening');
     mic.textContent='●';
     recognition.onresult=event=>{
-      let transcript='';
+      const candidates=[];
       for(let i=event.resultIndex;i<event.results.length;i++){
-        transcript+=event.results[i][0].transcript;
+        for(let j=0;j<event.results[i].length;j++){
+          candidates.push(event.results[i][j].transcript.trim());
+        }
       }
+      const transcript=candidates.sort((a,b)=>{
+        const scoreA=/حضور|انتاج|انتاج|صنف|دست/.test(normalizeVoiceText(a))?1:0;
+        const scoreB=/حضور|انتاج|انتاج|صنف|دست/.test(normalizeVoiceText(b))?1:0;
+        if(scoreA!==scoreB)return scoreB-scoreA;
+        return b.length-a.length;
+      })[0]||textArea.value;
       textArea.value=transcript.trim();
     };
     recognition.onend=()=>{
@@ -1140,7 +1174,15 @@ function openVoiceCommand(){
     recognition.onerror=event=>{
       card.classList.remove('listening');
       mic.textContent='🎙';
-      toast(event.error==='not-allowed'?'اسمح للمتصفح باستخدام الميكروفون':'تعذر التعرف على الصوت');
+      const messages={
+        'not-allowed':'اسمح للمتصفح باستخدام الميكروفون من إعدادات الموقع',
+        'service-not-allowed':'التعرف الصوتي متوقف في المتصفح؛ جرّب Chrome وافتح الموقع على HTTPS',
+        'no-speech':'ما سمعتش صوتًا واضحًا؛ اتكلم قريب من الميكروفون وجرّب تاني',
+        'audio-capture':'الميكروفون مش متاح أو مستخدم من تطبيق تاني',
+        'network':'تعرف الصوت يحتاج إنترنت؛ اتأكد من الشبكة وجرّب تاني',
+        'aborted':'تم إيقاف الاستماع؛ اضغط الميكروفون وجرّب تاني'
+      };
+      toast(messages[event.error]||'تعذر التعرف على الصوت بالعامية؛ اتكلم بوضوح أو اكتب الأمر');
     };
     try{recognition.start();}catch(error){toast('الاستماع يعمل حاليًا؛ حاول مرة أخرى');}
   };
