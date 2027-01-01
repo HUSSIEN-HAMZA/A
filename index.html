@@ -23,11 +23,6 @@ body{margin:0;min-height:100vh;background:
   radial-gradient(700px 500px at -15% 35%,#263b5629,transparent 68%),var(--bg);
   color:var(--ink);font:16px/1.6 Cairo,system-ui,sans-serif}
 main{max-width:720px;margin:0 auto;padding:24px 18px calc(56px + env(safe-area-inset-bottom))}
-main.page-enter{animation:pageEnter .36s cubic-bezier(.25,.46,.45,.94)}
-@keyframes pageEnter{
-  from{opacity:.72;transform:translateX(16px)}
-  to{opacity:1;transform:translateX(0)}
-}
 h1{font-size:clamp(24px,5vw,30px);letter-spacing:-.5px;margin:12px 0 20px;font-weight:800}
 h2{font-size:18px;margin:26px 0 13px;font-weight:800}
 .home-head{position:relative;overflow:hidden;background:linear-gradient(125deg,#183d39 0%,#172b39 54%,#263343 100%);
@@ -208,10 +203,10 @@ textarea{resize:vertical}
   border-radius:15px;background:#121e2a;color:var(--ink);margin:0 0 15px;min-height:50px;box-shadow:var(--sh)}
 .modal-back{position:fixed;inset:0;background:#050a10b8;z-index:5;display:grid;
   place-items:center;padding:16px;backdrop-filter:blur(5px)}
-.modal-back{animation:modalBackdropIn .22s cubic-bezier(.25,.46,.45,.94)}
-.modal{animation:modalEnter .36s cubic-bezier(.32,.72,.32,1)}
+.modal-back{animation:modalBackdropIn .28s cubic-bezier(.22,.61,.36,1)}
+.modal{animation:modalEnter .42s cubic-bezier(.22,.61,.36,1)}
 @keyframes modalBackdropIn{from{opacity:0}to{opacity:1}}
-@keyframes modalEnter{from{opacity:0;transform:translateY(24px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes modalEnter{from{opacity:0;transform:translateY(12px) scale(.994)}to{opacity:1;transform:translateY(0) scale(1)}}
 .modal{background:linear-gradient(145deg,#192735,#111b26);border:1px solid #ffffff1b;border-radius:25px;
   width:min(100%,540px);max-height:90vh;overflow:auto;padding:22px;box-shadow:0 25px 75px #0008}
 .modal h2{margin:0 0 12px;font-size:21px}
@@ -285,16 +280,6 @@ let overBulkSelectMode=false;
 let selectedOverEmployeeIds=new Set();
 let app = document.getElementById('app');
 let modalRoot = document.getElementById('modal-root');
-let appAnimationTimer=null;
-const appPageObserver=new MutationObserver(()=>{
-  if(appAnimationTimer)clearTimeout(appAnimationTimer);
-  appAnimationTimer=setTimeout(()=>{
-    app.classList.remove('page-enter');
-    void app.offsetWidth;
-    app.classList.add('page-enter');
-  },20);
-});
-appPageObserver.observe(app,{childList:true});
 const FIREBASE_CONFIG={
   apiKey:'AIzaSyAesKRohlsRAAQ2TIUTC8tsa3UO_J8DakU',
   authDomain:'attendance-sync-58a44.firebaseapp.com',
@@ -2864,7 +2849,7 @@ app.addEventListener('touchmove',event=>{
   const dy=point.clientY-employeeSwipeStart.y;
   if(Math.abs(dy)>Math.abs(dx))return;
   const limited=Math.max(-110,Math.min(110,dx));
-  employeeSwipeStart.card.style.transform='translateX('+limited+'px) scale(.985)';
+  employeeSwipeStart.card.style.transform='translateX('+limited+'px)';
   employeeSwipeStart.card.classList.toggle('swipe-select',limited>35);
   employeeSwipeStart.card.classList.toggle('swipe-open',limited<-35);
 }, {passive:true});
@@ -2873,17 +2858,17 @@ app.addEventListener('touchend',event=>{
   const card=employeeSwipeStart.card;
   const point=event.changedTouches[0];
   const dx=point.clientX-employeeSwipeStart.x;
-  card.style.transition='transform .32s cubic-bezier(.32,.72,.32,1), box-shadow .32s cubic-bezier(.32,.72,.32,1)';
+  card.style.transition='transform .42s cubic-bezier(.22,.61,.36,1), box-shadow .42s cubic-bezier(.22,.61,.36,1)';
   if(Math.abs(dx)>=70){
-    card.style.transform=dx>0?'translateX(18px) scale(.992)':'translateX(-18px) scale(.992)';
+    card.style.transform=dx>0?'translateX(12px)':'translateX(-12px)';
   }else{
-    card.style.transform='translateX(0) scale(1)';
+    card.style.transform='translateX(0)';
   }
   card.classList.remove('swipe-select','swipe-open');
   setTimeout(()=>{
     if(card.isConnected){
-      card.style.transform='translateX(0) scale(1)';
-      setTimeout(()=>{if(card.isConnected)card.style.transition='';},320);
+      card.style.transform='translateX(0)';
+      setTimeout(()=>{if(card.isConnected)card.style.transition='';},420);
     }
   },180);
   if(Math.abs(dx)>=70){
