@@ -341,6 +341,28 @@ function currentWeekStart(){
   d.setHours(0,0,0,0);
   return dayKey(d);
 }
+function earliestAttendanceDate(e){
+  ensureDays(e);
+  const recorded=[];
+  Object.keys(e.days||{}).forEach(k=>{
+    const date=String(k).slice(0,10);
+    const o=e.days[k];
+    if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&o&&(o.in||o.out||o.status||o.adv||o.adj)){
+      recorded.push(date);
+    }
+  });
+  return recorded.sort()[0] || e.periodStart || defaultStart();
+}
+function earliestDailyDate(e){
+  ensureDailyData();
+  const dates=Object.keys(e.days||{}).map(k=>String(k).slice(0,10)).filter(k=>/^\d{4}-\d{2}-\d{2}$/.test(k));
+  return dates.sort()[0] || e.periodStart || defaultStart();
+}
+function earliestProductionDate(e){
+  ensureProductionData();
+  const dates=(e.items||[]).map(r=>String(r.date||'').slice(0,10)).filter(k=>/^\d{4}-\d{2}-\d{2}$/.test(k));
+  return dates.sort()[0] || defaultStart();
+}
 function toast(message){
   const old = document.querySelector('.toast');
   if(old) old.remove();
@@ -2017,9 +2039,11 @@ function chooseDailyReport(employeeId){
   if(!db.dailyEmps.length){toast('أضف موظف يومية أولًا');return;}
   const options='<option value="all"'+(employeeId==null?' selected':'')+'>كل موظفي اليومية</option>'+db.dailyEmps.map(e=>
     '<option value="'+Number(e.id)+'"'+(employeeId!=null&&Number(e.id)==employeeId?' selected':'')+'>'+esc(e.name)+'</option>').join('');
+  const selected=employeeId!=null?getDailyEmployee(employeeId):null;
+  const initialStart=selected?earliestDailyDate(selected):defaultStart();
   showModal('اختيار تقرير اليومية',
     '<label class="field"><span>اختر الموظف أو الجميع</span><select id="daily-report-employee">'+options+'</select></label>'+
-    '<div class="row"><label class="field grow"><span>من تاريخ</span><input id="daily-report-start" type="date" value="'+defaultStart()+'"></label>'+
+    '<div class="row"><label class="field grow"><span>من تاريخ أول سجل للموظف</span><input id="daily-report-start" type="date" value="'+initialStart+'"></label>'+
     '<label class="field grow"><span>إلى تاريخ</span><input id="daily-report-end" type="date" value="'+dayKey(new Date())+'"></label></div>',
     'عرض التقرير',()=>{
       const value=document.getElementById('daily-report-employee').value;
@@ -2029,6 +2053,13 @@ function chooseDailyReport(employeeId){
       modalRoot.innerHTML='';
       buildDailyReport(value==='all'?null:Number(value),start,end);
     });
+  document.getElementById('daily-report-employee').addEventListener('change',event=>{
+    const value=event.target.value;
+    const startInput=document.getElementById('daily-report-start');
+    if(value==='all'){startInput.value=defaultStart();return;}
+    const employee=getDailyEmployee(Number(value));
+    if(employee)startInput.value=earliestDailyDate(employee);
+  });
 }
 function remainingBalanceForm(){
   if(!db.emps.length){toast('أضف موظفًا أولًا');return;}
@@ -2066,8 +2097,10 @@ function chooseProductionReport(employeeId){
   ensureProductionData();
   if(employeeId==null&&!db.prodEmps.length){toast('أضف موظف إنتاج أولًا');return;}
   if(employeeId!=null&&!getProductionEmployee(employeeId))return;
+  const employee=employeeId!=null?getProductionEmployee(employeeId):null;
+  const initialStart=employee?earliestProductionDate(employee):defaultStart();
   showModal('اختيار فترة تقرير الإنتاج',
-    '<div class="row"><label class="field grow"><span>من تاريخ</span><input id="production-report-start" type="date" value="'+defaultStart()+'"></label>'+
+    '<div class="row"><label class="field grow"><span>من تاريخ أول سجل للموظف</span><input id="production-report-start" type="date" value="'+initialStart+'"></label>'+
     '<label class="field grow"><span>إلى تاريخ</span><input id="production-report-end" type="date" value="'+dayKey(new Date())+'"></label></div>',
     'عرض التقرير',()=>{
       const start=document.getElementById('production-report-start').value;
@@ -2118,9 +2151,11 @@ function chooseReport(employeeId){
   if(!db.emps.length){toast('أضف موظفًا أولًا لإنشاء التقرير');return;}
   const options='<option value="all"'+(employeeId==null?' selected':'')+'>كل الموظفين</option>'+db.emps.map(e=>
     '<option value="'+Number(e.id)+'"'+(employeeId!=null&&Number(e.id)==employeeId?' selected':'')+'>'+esc(e.name)+'</option>').join('');
+  const selected=employeeId!=null?getEmployee(employeeId):null;
+  const initialStart=selected?earliestAttendanceDate(selected):defaultStart();
   showModal('اختيار تقرير PDF',
     '<label class="field"><span>اختر نطاق التقرير</span><select id="report-employee">'+options+'</select></label>'+
-    '<div class="row"><label class="field grow"><span>من تاريخ</span><input id="report-start" type="date" value="'+defaultStart()+'"></label>'+
+    '<div class="row"><label class="field grow"><span>من تاريخ أول سجل للموظف</span><input id="report-start" type="date" value="'+initialStart+'"></label>'+
     '<label class="field grow"><span>إلى تاريخ</span><input id="report-end" type="date" value="'+dayKey(new Date())+'"></label></div>'+
     '<p class="sub">تقرير الكل يعرض جدولًا كاملًا لكل موظف مع إجمالياته فقط.</p>',
     'عرض التقرير',()=>{
@@ -2131,6 +2166,13 @@ function chooseReport(employeeId){
       modalRoot.innerHTML='';
       buildReport(value==='all'?null:Number(value),start,end);
     });
+  document.getElementById('report-employee').addEventListener('change',event=>{
+    const value=event.target.value;
+    const startInput=document.getElementById('report-start');
+    if(value==='all'){startInput.value=defaultStart();return;}
+    const employee=getEmployee(Number(value));
+    if(employee)startInput.value=earliestAttendanceDate(employee);
+  });
 }
 function buildReport(employeeId,start,end){
   const employees=employeeId?[getEmployee(employeeId)].filter(Boolean):db.emps;
