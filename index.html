@@ -247,6 +247,7 @@ const DB_VERSION = 1;
 const STORE = 'records';
 const RECORD_KEY = 'app';
 const LEGACY_KEY = 'att_v1';
+const OVER_EMPLOYEES_BACKUP_KEY='attendance_over_employees_backup_v1';
 
 let db = { emps: [], next: 1, prodEmps: [], prodNext: 1, productionItems: [], productionItemNext: 1, dailyEmps: [], dailyNext: 1, overEmps: [], overNext: 1, overDeletedNames: [] };
 let idb = null;
@@ -511,6 +512,25 @@ function readStoredData(){
     req.onerror = ()=>reject(req.error);
   });
 }
+function restoreOverEmployeeMirror(){
+  try{
+    const raw=localStorage.getItem(OVER_EMPLOYEES_BACKUP_KEY);
+    if(!raw)return false;
+    const backup=JSON.parse(raw);
+    if(!backup||!Array.isArray(backup.overEmps))return false;
+    db.overDeletedNames=[...new Set([
+      ...(db.overDeletedNames||[]),
+      ...(Array.isArray(backup.overDeletedNames)?backup.overDeletedNames.map(String):[])
+    ])];
+    db.overEmps=mergeOverEmployees(db.overEmps,backup.overEmps);
+    db.overNext=Math.max(Number(db.overNext)||1,Number(backup.overNext)||1,
+      ...db.overEmps.map(employee=>(Number(employee.id)||0)+1),1);
+    return true;
+  }catch(error){
+    toast('تعذر قراءة النسخة المحلية لموظفي الأوفر');
+    return false;
+  }
+}
 function persist(skipCloud=false){
   if(!idb) return;
   try{
@@ -520,6 +540,15 @@ function persist(skipCloud=false){
     }
     if(!skipCloud){
       db.updatedAt=Date.now();
+    }
+    try{
+      localStorage.setItem(OVER_EMPLOYEES_BACKUP_KEY,JSON.stringify({
+        overEmps:db.overEmps||[],
+        overNext:db.overNext||1,
+        overDeletedNames:db.overDeletedNames||[]
+      }));
+    }catch(error){
+      toast('تعذر حفظ النسخة المحلية لموظفي الأوفر؛ تأكد من مساحة التخزين');
     }
     const tx = idb.transaction(STORE,'readwrite');
     tx.objectStore(STORE).put({key:RECORD_KEY,data:db});
@@ -866,13 +895,14 @@ async function initialize(){
       }catch(e){}
       if(legacy){
         db = normalizeData(legacy);
-        persist();
         toast('تم نقل بياناتك القديمة إلى التخزين المحلي الجديد');
       }else{
         db = {emps:[],next:1,prodEmps:[],prodNext:1,productionItems:[],productionItemNext:1,dailyEmps:[],dailyNext:1,overEmps:[],overNext:1,overDeletedNames:[]};
-        persist();
       }
     }
+    const restoredOverEmployees=restoreOverEmployeeMirror();
+    if(!stored)persist();
+    else if(restoredOverEmployees)persist(true);
     try{
       if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
     }catch(e){}
