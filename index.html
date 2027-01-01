@@ -934,7 +934,7 @@ function renderHome(filterText='',focusSearch=true){
     else if(today && today.in && !today.out) status='<span class="pill in">موجود الآن</span>';
     else if(today && today.out) status='<span class="pill">انصرف</span>';
     const s=stats(e);
-    const card='<button class="emp" data-action="detail" data-id="'+e.id+'">'+
+    const card='<button class="emp" '+(bulkSelectMode?'data-action="toggle-employee-selection"':'data-action="detail"')+' data-id="'+e.id+'">'+
       '<div class="av">'+esc((e.name.trim()[0]||'؟'))+'</div>'+
       '<div class="grow"><div class="nm">'+esc(e.name)+'</div>'+
       '<div class="sub">الفترة: '+hoursText(s.hrs)+' · سلف '+money(s.advances)+'</div></div>'+status+'</button>';
@@ -1021,7 +1021,7 @@ function renderDailyHome(filterText=''){
     const minutes=dailyMinutes(e);
     const advances=dailyAdvances(e);
     const net=dailyNet(e);
-    const card='<button class="emp" data-action="daily-detail" data-id="'+e.id+'">'+
+    const card='<button class="emp" '+(dailyBulkSelectMode?'data-action="toggle-daily-selection"':'data-action="daily-detail"')+' data-id="'+e.id+'">'+
       '<div class="av">'+esc((e.name.trim()[0]||'؟'))+'</div>'+
       '<div class="grow"><div class="nm">'+esc(e.name)+'</div>'+
       '<div class="sub">'+dailyReportText(minutes)+' · صافي '+money(net)+'</div></div>'+
@@ -2252,6 +2252,13 @@ app.addEventListener('click',event=>{
     renderDailyHome(document.getElementById('daily-search')?.value||'',false);
     return;
   }
+  if(action==='toggle-daily-selection'){
+    const eid=Number(button.dataset.id);
+    if(selectedDailyEmployeeIds.has(eid))selectedDailyEmployeeIds.delete(eid);
+    else selectedDailyEmployeeIds.add(eid);
+    renderDailyHome(document.getElementById('daily-search')?.value||'',false);
+    return;
+  }
   if(action==='bulk-daily-record'){bulkDailyRecordForm();return;}
   if(action==='daily-detail'){renderDailyDetail(id);return;}
   if(action==='daily-pdf-all'){chooseDailyReport(null);return;}
@@ -2340,6 +2347,13 @@ app.addEventListener('click',event=>{
   if(action==='toggle-select-mode'){
     bulkSelectMode=!bulkSelectMode;
     selectedEmployeeIds.clear();
+    renderHome(document.getElementById('search')?.value||'',false);
+    return;
+  }
+  if(action==='toggle-employee-selection'){
+    const eid=Number(button.dataset.id);
+    if(selectedEmployeeIds.has(eid))selectedEmployeeIds.delete(eid);
+    else selectedEmployeeIds.add(eid);
     renderHome(document.getElementById('search')?.value||'',false);
     return;
   }
