@@ -475,9 +475,18 @@ function firebaseUpdatedMillis(value){
   return 0;
 }
 function rerenderActiveSection(){
-  if(activeSection==='production')renderProductionHome();
-  else if(activeSection==='daily')renderDailyHome();
-  else if(activeSection==='attendance')renderHome('',false);
+  if(activeSection==='production'){
+    if(productionEmployeeId && getProductionEmployee(productionEmployeeId))renderProductionDetail(productionEmployeeId);
+    else renderProductionHome();
+  }
+  else if(activeSection==='daily'){
+    if(dailyEmployeeId && getDailyEmployee(dailyEmployeeId))renderDailyDetail(dailyEmployeeId);
+    else renderDailyHome();
+  }
+  else if(activeSection==='attendance'){
+    if(currentEmployeeId && getEmployee(currentEmployeeId))renderDetail(currentEmployeeId);
+    else renderHome('',false);
+  }
   else renderLanding();
 }
 async function uploadFirebaseState(){
@@ -639,7 +648,7 @@ async function initializeFirebaseSync(){
       }else{
         cloudSyncStatus='syncing';
       }
-      renderLanding();
+      rerenderActiveSection();
       if(user)subscribeFirebaseState();
       checkEndDayReminder();
     });
