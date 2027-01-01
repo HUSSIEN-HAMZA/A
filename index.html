@@ -23,6 +23,11 @@ body{margin:0;min-height:100vh;background:
   radial-gradient(700px 500px at -15% 35%,#263b5629,transparent 68%),var(--bg);
   color:var(--ink);font:16px/1.6 Cairo,system-ui,sans-serif}
 main{max-width:720px;margin:0 auto;padding:24px 18px calc(56px + env(safe-area-inset-bottom))}
+main.page-enter{animation:pageEnter .28s cubic-bezier(.22,.75,.25,1)}
+@keyframes pageEnter{
+  from{opacity:.45;transform:translateY(8px) scale(.992)}
+  to{opacity:1;transform:translateY(0) scale(1)}
+}
 h1{font-size:clamp(24px,5vw,30px);letter-spacing:-.5px;margin:12px 0 20px;font-weight:800}
 h2{font-size:18px;margin:26px 0 13px;font-weight:800}
 .home-head{position:relative;overflow:hidden;background:linear-gradient(125deg,#183d39 0%,#172b39 54%,#263343 100%);
@@ -50,6 +55,12 @@ h2{font-size:18px;margin:26px 0 13px;font-weight:800}
   border-radius:20px;padding:15px 9px;text-align:center;box-shadow:var(--sh)}
 .dashboard b{display:block;font-size:22px;color:var(--acc);font-weight:800}
 .dashboard span{font-size:12px;color:var(--mute)}
+.dashboard div:nth-child(1){background:linear-gradient(145deg,#173a32,#12251f);border-color:#76dcc033}
+.dashboard div:nth-child(1) b{color:#76dcc0}
+.dashboard div:nth-child(2){background:linear-gradient(145deg,#40232b,#271922);border-color:#f3959b33}
+.dashboard div:nth-child(2) b{color:#f3959b}
+.dashboard div:nth-child(3){background:linear-gradient(145deg,#493d27,#2b261b);border-color:#f2c98233}
+.dashboard div:nth-child(3) b{color:#f2c982}
 .section-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
 @media(max-width:560px){
   main{padding:18px 14px calc(48px + env(safe-area-inset-bottom))}
@@ -194,6 +205,10 @@ textarea{resize:vertical}
   border-radius:15px;background:#121e2a;color:var(--ink);margin:0 0 15px;min-height:50px;box-shadow:var(--sh)}
 .modal-back{position:fixed;inset:0;background:#050a10b8;z-index:5;display:grid;
   place-items:center;padding:16px;backdrop-filter:blur(5px)}
+.modal-back{animation:modalBackdropIn .18s ease-out}
+.modal{animation:modalEnter .24s cubic-bezier(.22,.75,.25,1)}
+@keyframes modalBackdropIn{from{opacity:0}to{opacity:1}}
+@keyframes modalEnter{from{opacity:.35;transform:translateY(18px) scale(.965)}to{opacity:1;transform:translateY(0) scale(1)}}
 .modal{background:linear-gradient(145deg,#192735,#111b26);border:1px solid #ffffff1b;border-radius:25px;
   width:min(100%,540px);max-height:90vh;overflow:auto;padding:22px;box-shadow:0 25px 75px #0008}
 .modal h2{margin:0 0 12px;font-size:21px}
@@ -212,7 +227,7 @@ hr{border:0;border-top:1px solid var(--line);margin:15px 0}
   .section-card:hover,.emp:hover{transform:none;filter:none}
 }
 @media(prefers-reduced-motion:reduce){
-  *,*::before,*::after{scroll-behavior:auto!important;transition-duration:.01ms!important}
+  *,*::before,*::after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important}
 }
 @media print{
   body{background:#fff!important;color:#111!important;font-family:Arial,sans-serif}
@@ -266,6 +281,16 @@ let overBulkSelectMode=false;
 let selectedOverEmployeeIds=new Set();
 let app = document.getElementById('app');
 let modalRoot = document.getElementById('modal-root');
+let appAnimationTimer=null;
+const appPageObserver=new MutationObserver(()=>{
+  if(appAnimationTimer)clearTimeout(appAnimationTimer);
+  appAnimationTimer=setTimeout(()=>{
+    app.classList.remove('page-enter');
+    void app.offsetWidth;
+    app.classList.add('page-enter');
+  },20);
+});
+appPageObserver.observe(app,{childList:true});
 const FIREBASE_CONFIG={
   apiKey:'AIzaSyAesKRohlsRAAQ2TIUTC8tsa3UO_J8DakU',
   authDomain:'attendance-sync-58a44.firebaseapp.com',
